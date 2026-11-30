@@ -64,7 +64,7 @@ docs/CHANGELOG.md            журнал изменений по шагам
 ```bash
 cd app
 npm ci                 # на Linux: ELECTRON_SKIP_BINARY_DOWNLOAD=1 npm ci
-npm test               # node --test tests/*.test.js
+npm test               # node --test (сам находит tests/*.test.js)
 npm start              # запуск Electron (нужен бинарь electron)
 npm run build:win      # NSIS-установщик (собирается только на Windows или в CI)
 ```
@@ -79,7 +79,7 @@ npm run build:win      # NSIS-установщик (собирается тол�
 
 - триггеры: любой `push`, pull_request, теги `v*`, ручной запуск;
 - `runs-on: windows-latest`, `working-directory: app`;
-- шаги: checkout → setup-node 20 (кэш npm по `app/package-lock.json`) →
+- шаги: checkout → setup-node 22 (кэш npm по `app/package-lock.json`) →
   `npm ci` → `npm test` → `npm run build:win` → upload-artifact
   `Sravnenie-Setup` (файлы `app/dist/*.exe`, `*.blockmap`, `latest.yml`);
 - при пуше тега `v*` дополнительно создаёт GitHub Release и прикладывает
@@ -206,6 +206,7 @@ rows: [{ r, hidden, height, cells }], merges, images }] }`.
 ```bash
 cd app
 npm test        # 16 тестов: biff, xlsx-read, cells, match
+# без npm: node --test
 ```
 
 Смоук-тесты интерфейса гоняются в `jsdom` (в репозиторий не входят, лежат в

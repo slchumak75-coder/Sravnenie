@@ -25,8 +25,8 @@
   подписи, распределение позиций по листам.
 - `app/tests/match.test.js` — нормализация, контрольные пары, различение
   моделей, влияние порога.
-- `npm test` = `node --test tests/*.test.js` (в Node 22 `node --test tests/`
-  без glob падает). Все 16 тестов зелёные.
+- `npm test` = `node --test` (Node сам находит `tests/*.test.js`; вариант
+  `node --test tests/` в Node 22 падает). Все 16 тестов зелёные, в CI — Node 22.
 
 **Исправления**
 
