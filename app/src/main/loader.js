@@ -62,6 +62,16 @@ async function loadWorkbook(filePath) {
   const products = [];
   model.sheets.forEach((sheet, sheetIndex) => {
     const { cols, products: list } = collectProducts(sheet);
+    // Раскладка листа: на разных листах .xls наименование может быть в C или D,
+    // поэтому таблицу выравниваем «по смыслу», а не по номеру столбца.
+    sheet.layout = {
+      nameCol: cols.nameCol,
+      priceCols: (cols.priceCols || []).map((pc) => pc.col),
+      priceTitles: (cols.priceCols || []).map((pc) => pc.title),
+      colorCol: cols.colorCol,
+      photoCol: cols.photoCol,
+      headerRow: cols.headerRow,
+    };
     if (cols.nameCol < 0) return;
     for (const p of list) {
       products.push({
