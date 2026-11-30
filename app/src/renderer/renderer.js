@@ -259,11 +259,44 @@ function renderSide(sideKey) {
     for (const row of sheet.rows) rowMap.set(row.r, row);
     const rowHeightCache = new Map();
 
-    for (const row of sheet.rows) {
+    // Какие строки реально попадут в таблицу (скрытые/пустые пропускаются).
+    // Без этой карты rowSpan считался по «модельным» строкам, а скрытые строки
+    // не рисуются — объединение накрывало ЛИШНЮЮ видимую строку, её первая
+    // ячейка уезжала на колонку вправо: это и были «пляшущие» столбцы.
+    const renderedRows = [];
+    for (let rr = 0; rr < sheet.rows.length; rr++) {
+      const rr0 = sheet.rows[rr];
+      if (rr0.hidden) continue;
+      if (!rr0.cells.length && !rr0.height) continue;
+      renderedRows.push(rr);
+    }
+    const renderIdxOf = new Map(renderedRows.map((rr, i) => [rr, i]));
+    // Сколько отрисованных строк идёт ДО модельной строки rr.
+    const renderedBefore = new Array(sheet.rows.length + 1).fill(0);
+    for (let rr = 0, k = 0; rr < sheet.rows.length; rr++) {
+      renderedBefore[rr] = k;
+      if (renderIdxOf.has(rr)) k++;
+    }
+    renderedBefore[sheet.rows.length] = renderedRows.length;
+    // Сколько ОТРИСОВАННЫХ строк накрывает rowSpan ячейки строки rr (mr —
+    // конец объединения в модельных строках).
+    const spanInRender = (rr, mr) => {
+      const end = Math.min(rr + mr, sheet.rows.length - 1);
+      return renderedBefore[end + 1] - renderedBefore[rr];
+    };
+    // «Занятые» колонки: карту заполняем ПО ХОДУ отрисовки — только теми
+    // rowSpan-ами, которые реально нарисованы (иначе смещение из-за скрытых
+    // колонок и переупорядочивания). Это ключ к ровным столбцам.
+    const rowSpanBusy = new Map(); // индекс строки в sheet.rows -> Set(col)
+    for (let rr = 0; rr < sheet.rows.length; rr++) rowSpanBusy.set(rr, new Set());
+
+    for (let rowIdx = 0; rowIdx < sheet.rows.length; rowIdx++) {
+      const row = sheet.rows[rowIdx];
       if (row.hidden) continue;
       // пустые строки без явной высоты не рисуем: они не несут информации и
       // сильно замедляют построение DOM на листах вида «Счёт» или «TDSheet»
       if (!row.cells.length && !row.height) continue;
+      const busyCols = rowSpanBusy.get(row.r) || new Set();
       const tr = document.createElement('tr');
       // высота строки — как в прайсе (из файла), масштабируется вместе со шрифтом
       const rowPx = rowHeightPx(model, sheet, row);
@@ -278,83 +311,112 @@ function renderSide(sideKey) {
       act.className = 'check-col sticky-left';
       tr.appendChild(act);
 
-      for (let i = 0; i < orderedCols.length; i++) {
-        const c = orderedCols[i];
-        const cell = row.cells.find((x) => x.c === c);
-        const td = document.createElement('td');
-        // В .xls фото часто «висит» на ячейке без значения: анкор есть, а
-        // cell.v === null. Поэтому сначала рисуем фото, и только потом решаем,
-        // нужна ли ячейка вообще.
-        const anchored = side.imgByCell.get(sheetIndex + ':' + row.r + ':' + c) || [];
-        if (!cell && !anchored.length) {
-          tr.appendChild(td);
+      // ---- Ячейки строки --------------------------------------------------
+      // Модель уже убрала «поглощённые» ячейки объединений, поэтому здесь
+      // позиция определяется НЕ номером колонки, а последовательным
+      // потреблением ячеек (как это делает сам Excel):
+      //   1) сортируем ячейки по номеру столбца;
+      //   2) идём по видимым колонкам и ставим ячейку только тогда, когда её
+      //      номер совпал с текущей колонкой;
+      //   3) ячейка занимает colSpan видимых колонок, они «съедаются».
+      // Так объединения и скрытые/служебные столбцы не сдвигают строку.
+      const rowCells = row.cells.slice().sort((a, b) => a.c - b.c);
+      let ci = 0;
+      let pos = 0;
+      let guard = 0;
+      const total = orderedCols.length;
+      while (pos < total && guard++ < total * 4) {
+        const col = orderedCols[pos];
+        // пропускаем ячейки, чьи столбцы уже позади (в скрытых/пропущенных)
+        while (ci < rowCells.length && rowCells[ci].c < col) ci++;
+        let cell = null;
+        if (ci < rowCells.length && rowCells[ci].c === col) {
+          cell = rowCells[ci];
+          ci++;
+        }
+        const anchoredHere = side.imgByCell.get(sheetIndex + ':' + row.r + ':' + col) || [];
+        // Колонка занята объединением из строки выше — ячейку НЕ создаём:
+        // её место уже занимает td из верхней строки (иначе строка съезжает).
+        if (busyCols.has(col)) { pos++; continue; }
+        if (!cell && !anchoredHere.length) {
+          // пустая ячейка — просто место в сетке
+          tr.appendChild(document.createElement('td'));
+          pos++;
           continue;
         }
-        {
-          if (cell && cell.merged) {
-            tr.appendChild(td);
-            continue;
+        const td = document.createElement('td');
+        // сколько ВИДИМЫХ колонок займёт ячейка
+        let span = 1;
+        if (cell && cell.mc) {
+          span = 1;
+          for (let k = pos + 1; k < total; k++) {
+            const cc = orderedCols[k];
+            // ячейка занимает столбцы, входящие в её объединение,
+            // но останавливается там, где начинается следующая ячейка
+            if (cc <= cell.c + cell.mc && !(ci < rowCells.length && rowCells[ci].c === cc)) span++;
+            else break;
           }
-          if (cell) styleCell(td, cell, model);
-          if (cell && cell.mr) td.rowSpan = cell.mr + 1;
-          if (cell && cell.mc) {
-            // объединение считаем по ВИДИМЫМ колонкам в порядке таблицы,
-            // а не по «сырому» номеру: иначе после переупорядочивания шапка
-            // наезжает на соседние столбцы
-            const spanCols = [];
-            for (let cc = cell.c; cc <= cell.c + cell.mc; cc++) {
-              if (orderedCols.includes(cc)) spanCols.push(cc);
-            }
-            const startIdx = orderedCols.indexOf(cell.c);
-            let span = 1;
-            for (let k = startIdx + 1; k < orderedCols.length; k++) {
-              if (spanCols.includes(orderedCols[k])) span++;
-              else break;
-            }
-            td.colSpan = Math.max(1, span);
-          }
-          // «набор квадратиков»: пустая ячейка с заливкой (lavender-квадраты в
-          // НАВЕСНЫХ) не несёт информации — рамки/заливку не рисуем
-          if (cell && (cell.v === null || cell.v === undefined || cell.v === '') && !cell.merged) {
-            td.style.background = '';
-            td.style.borderLeft = td.style.borderRight = td.style.borderTop = td.style.borderBottom = '';
-          }
-          // Картинки — по анкору Excel: где нарисовано, там и показываем.
-          // anchored вычислен выше (ячейка может быть и «пустой»).
-          const rowImgs = (((cell && cell.img && cell.img.length) ? cell.img : anchored) || []).slice(0, 1);
-          // Картинка из файла может быть нарисована «поверх» другой колонки:
-          // тогда в своей ячейке она выглядела бы обрезанной (набор квадратиков).
-          // Показываем её только там, где она действительно лежит.
-          if (rowImgs.length) {
-            td.classList.add('img-cell');
-            const box = document.createElement('div');
-            box.className = 'img-box';
-            // картинка в исходном файле может быть в разы больше строки:
-            // рамка задаёт читаемый размер, а клик открывает её крупно
-            box.dataset.img = String(rowImgs[0]);
-            box.dataset.side = sideKey;
-            box.dataset.title = (cell ? displayText(cell, model) : '') || '';
-            const img = document.createElement('img');
-            img.alt = '';
-            img.draggable = false;
-            img.loading = 'eager';
-            img.decoding = 'sync';
-            // Excel рисует фото поверх сетки: его высота может занимать
-            // несколько строк (анкор «с r1 по r2») — тогда бокс = высота этих строк
-            const anchorH = anchorRowSpanPx(sideKey, model, rowImgs[0], (rr) => rowHeightPx(model, sheet, rowMap.get(rr) || { height: 0 }));
-            const boxH = anchorH || rowPx;
-            const boxSize = imgBoxPx(sideKey, model, rowImgs[0], boxH, sheetPxMap.get(c) || 60);
-            box.style.width = boxSize.w + 'px';
-            box.style.height = boxSize.h + 'px';
-            box.appendChild(img);
-            td.appendChild(box);
-            loadImage(sideKey, rowImgs[0], img);
-          }
-          if (cell && cell.v !== null && cell.v !== undefined && cell.v !== '') {
-            td.textContent = displayText(cell, model);
+        }
+        if (span > 1) td.colSpan = span;
+        // rowSpan — в ОТРИСОВАННЫХ строках (скрытые строки не считаются)
+        let rowSpan = 1;
+        if (cell && cell.mr) rowSpan = spanInRender(row.r, cell.mr);
+        if (rowSpan > 1) td.rowSpan = rowSpan;
+        if (cell) styleCell(td, cell, model);
+        // «квадратики»: пустая ячейка с заливкой не несёт информации
+        if (cell && (cell.v === null || cell.v === undefined || cell.v === '') && !cell.mr && !cell.mc) {
+          td.style.background = '';
+          td.style.borderLeft = td.style.borderRight = td.style.borderTop = td.style.borderBottom = '';
+        }
+        const rowImgs = (((cell && cell.img && cell.img.length) ? cell.img : anchoredHere) || []).slice(0, 1);
+        if (rowImgs.length) {
+          td.classList.add('img-cell');
+          const box = document.createElement('div');
+          box.className = 'img-box';
+          box.dataset.img = String(rowImgs[0]);
+          box.dataset.side = sideKey;
+          box.dataset.title = (cell ? displayText(cell, model) : '') || '';
+          const img = document.createElement('img');
+          img.alt = '';
+          img.draggable = false;
+          img.loading = 'eager';
+          img.decoding = 'sync';
+          const anchorH = anchorRowSpanPx(sideKey, model, rowImgs[0], (rr) => rowHeightPx(model, sheet, rowMap.get(rr) || { height: 0 }));
+          const boxH = anchorH || rowPx;
+          const colWidthPx = sheetPxMap.get(col) || 60;
+          const boxSize = imgBoxPx(sideKey, model, rowImgs[0], boxH, colWidthPx);
+          // В Excel фото выровнены ПО ЦЕНТРУ колонки и не шире её. Если давать
+          // каждому фото его «анкорную» ширину, картинки разной ширины
+          // выглядят как «пляшущие» столбцы. Поэтому ширина = минимум(анкор,
+          // колонка), высота — по пропорциям; всё центрируется CSS-ом.
+          box.style.width = Math.min(boxSize.w, Math.max(24, colWidthPx - 6)) + 'px';
+          box.style.height = boxSize.h + 'px';
+          box.appendChild(img);
+          td.appendChild(box);
+          loadImage(sideKey, rowImgs[0], img);
+        }
+        if (cell && cell.v !== null && cell.v !== undefined && cell.v !== '') {
+          td.textContent = displayText(cell, model);
+        }
+        // запоминаем, какие колонки накрывает эта ячейка — для следующих
+        // ОТРИСОВАННЫХ строк (скрытые строки в таблице отсутствуют, а номер
+        // строки в rowSpan считается по отрисованным строкам)
+        if (cell && cell.mr && rowSpan > 1) {
+          const rIdx = renderIdxOf.get(row.r);
+          for (let k = 1; k < rowSpan && rIdx + k < renderedRows.length; k++) {
+            const busyNext = rowSpanBusy.get(renderedRows[rIdx + k]);
+            if (busyNext) for (let j = 0; j < span; j++) busyNext.add(orderedCols[pos + j]);
           }
         }
         tr.appendChild(td);
+        pos += span;
+      }
+      // добиваем строку пустыми ячейками, чтобы все строки были одинаковой
+      // ширины (занятые rowSpan-ом колонки пропускаем — они уже накрыты)
+      while (pos < total) {
+        const col = orderedCols[pos];
+        if (!busyCols.has(col)) tr.appendChild(document.createElement('td'));
+        pos++;
       }
       if (rowPx) tr.style.height = rowPx + 'px';
       tbody.appendChild(tr);

@@ -148,9 +148,9 @@ html, body {
   user-select: none;
 }
 .grid-table td.check-col.sticky-left { left: 34px; }
-.grid-table td.img-cell { text-align: center; padding: 1px; overflow: visible; }
+.grid-table td.img-cell { text-align: center; vertical-align: middle; padding: 1px; overflow: visible; }
 .img-box {
-  /* размер задаётся из JS (imgBoxPx) — ровно как в прайсе */
+  /* размер задаётся из JS; всегда по центру колонки, как в Excel */
   width: 60px;
   height: 60px;
   min-width: 24px;
