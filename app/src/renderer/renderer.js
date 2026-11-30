@@ -24,6 +24,10 @@ const FONT_SCALES = [0.5, 0.6, 0.65, 0.75, 1, 1.25];
 // По умолчанию — 100 %, как в Excel; вписывание в ширину делает авто-масштаб
 // (он один на всю панель и не искажает пропорции прайса).
 const DEFAULT_SCALE_INDEX = 4;
+// Насколько текст ЯЧЕЙКИ крупнее, чем в файле (пользователь: «увеличь шрифты
+// на 50 % в рамках отображаемых ячеек»). Фото при этом уменьшаются в те же
+// 1,5 раза, чтобы по-прежнему помещаться в свою ячейку и не растягивать строки.
+const CELL_TEXT_BOOST = 1.5;
 // средняя ширина символа Times New Roman при кегле 12px (для min-width колонки)
 let FONT_W = 5.4;
 // ширина одного «символа Excel» в px при 100 % (8,43 символа ≈ 64 px)
@@ -284,6 +288,15 @@ function renderSide(sideKey) {
       const end = Math.min(rr + mr, sheet.rows.length - 1);
       return renderedBefore[end + 1] - renderedBefore[rr];
     };
+    // Сумма высот ОТРИСОВАННЫХ строк, которые накрывает rowSpan: на неё
+    // опираемся при вписывании фото, иначе фото вылезало за низ объединения.
+    const spanHeightPx = (rIdx, rowSpan) => {
+      let h = 0;
+      for (let k = 0; k < rowSpan && rIdx + k < renderedRows.length; k++) {
+        h += rowHeightPx(model, sheet, sheet.rows[renderedRows[rIdx + k]]);
+      }
+      return h;
+    };
     // «Занятые» колонки: карту заполняем ПО ХОДУ отрисовки — только теми
     // rowSpan-ами, которые реально нарисованы (иначе смещение из-за скрытых
     // колонок и переупорядочивания). Это ключ к ровным столбцам.
@@ -389,8 +402,14 @@ function renderSide(sideKey) {
           // каждому фото его «анкорную» ширину, картинки разной ширины
           // выглядят как «пляшущие» столбцы. Поэтому ширина = минимум(анкор,
           // колонка), высота — по пропорциям; всё центрируется CSS-ом.
-          box.style.width = Math.min(boxSize.w, Math.max(24, colWidthPx - 6)) + 'px';
-          box.style.height = boxSize.h + 'px';
+          const maxW = Math.max(24, colWidthPx - 8);
+          const spanH = rowSpan > 1 ? spanHeightPx(renderIdxOf.get(row.r), rowSpan) : rowPx;
+          const maxH = Math.max(14, spanH - 4);
+          const scaleToFit = Math.min(1, maxW / Math.max(1, boxSize.w), maxH / Math.max(1, boxSize.h));
+          const fw = Math.max(16, Math.round(boxSize.w * scaleToFit));
+          const fh = Math.max(12, Math.round(boxSize.h * scaleToFit));
+          box.style.width = Math.min(fw, maxW) + 'px';
+          box.style.height = Math.min(fh, maxH) + 'px';
           box.appendChild(img);
           td.appendChild(box);
           loadImage(sideKey, rowImgs[0], img);
@@ -845,7 +864,12 @@ function rowHeightPx(model, sheet, row) {
     const f = xf && model.styles.fonts[xf.fontId];
     if (f && f.size) maxFont = Math.max(maxFont, f.size);
   }
-  if (maxFont) px = Math.max(px, Math.round(maxFont * 1.35) + 4);
+  if (maxFont) {
+    // минимум под одну строку УВЕЛИЧЕННОГО текста, но не выше 1,5 от высоты
+    // файла — чтобы лист оставался «как в Excel», а не распухал в 2 раза
+    const need = Math.round(maxFont * CELL_TEXT_BOOST * 1.3) + 5;
+    px = Math.max(px, Math.min(need, Math.round(px * 1.5)));
+  }
   return Math.max(10, Math.min(px, 1400));
 }
 
@@ -861,7 +885,9 @@ function styleCell(td, cell, model) {
     if (font.name) td.style.fontFamily = `"${font.name}", "Segoe UI", sans-serif`;
     // кегль из файла пишется в переменную --cell-fs, CSS умножает её на общий
     // масштаб таблицы (--font-scale), поэтому A− / A+ работают и со «своими» шрифтами
-    if (font.size) td.style.setProperty('--cell-fs', String(Math.round(font.size * 1.05)) + 'px');
+    // кегль ячейки × CELL_TEXT_BOOST (+5 % — поправка на Times New Roman,
+    // который в Chromium мельче, чем в Excel)
+    if (font.size) td.style.setProperty('--cell-fs', String(Math.round(font.size * 1.05 * CELL_TEXT_BOOST)) + 'px');
     if (font.bold) td.style.fontWeight = '700';
     if (font.italic) td.style.fontStyle = 'italic';
     if (font.underline) td.style.textDecoration = 'underline';

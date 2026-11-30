@@ -69,11 +69,33 @@ async function renderAndCheck({ xlsPath, xlsxPath }) {
   await new Promise((r) => setTimeout(r, 15000));
   const out = [];
   for (const side of ['A', 'B']) {
-    for (const table of w.document.querySelectorAll(`#grid${side} table.grid-table`)) {
+    const doc = w.document;
+    for (const table of doc.querySelectorAll(`#grid${side} table.grid-table`)) {
       const { errors } = checkTableGrid(table);
       const si = Number(table.dataset.sheet);
       const name = (side === 'A' ? A : B).model.sheets[si].name;
       for (const e of errors) out.push(`${side}/${name} ${e}`);
+    }
+    // Фото обязаны целиком помещаться в свою ячейку (по ширине колонки и по
+    // высоте объединения) — иначе они «выпирают» из сетки.
+    for (const td of doc.querySelectorAll(`#grid${side} .grid-table td`)) {
+      const box = td.querySelector('.img-box');
+      if (!box) continue;
+      const table = td.closest('table');
+      const tr = td.closest('tr');
+      const name = (side === 'A' ? A : B).model.sheets[Number(table.dataset.sheet)].name;
+      const cols = [...table.querySelectorAll('colgroup col')];
+      let acc = 0;
+      for (const c of tr.children) { if (c === td) break; acc += c.colSpan || 1; }
+      const colW = parseFloat(cols[acc] && cols[acc].style.width) || 0;
+      const bw = parseFloat(box.style.width) || 0;
+      const bh = parseFloat(box.style.height) || 0;
+      if (colW && bw > colW) out.push(`${side}/${name} r${tr.dataset.row}: фото шире колонки ${bw}>${colW}`);
+      const rs = td.rowSpan || 1;
+      let availH = 0;
+      let node = tr;
+      for (let k = 0; k < rs && node; k++) { availH += parseFloat(node.style.height) || 18; node = node.nextElementSibling; }
+      if (availH && bh > availH * 1.08) out.push(`${side}/${name} r${tr.dataset.row}: фото выше ячейки ${bh}>${availH}`);
     }
   }
   return out;
