@@ -55,6 +55,7 @@ async function loadWorkbook(filePath) {
     model.skippedSheetNames = perSheet
       .map((r, i) => (remap.has(i) ? null : keptName(i)))
       .filter(Boolean);
+    model.skippedSheets = model.skippedSheetNames.length;
   }
   // связываем индексы строк модели с индексами листов
   const products = [];
