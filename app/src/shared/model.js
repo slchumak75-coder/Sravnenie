@@ -176,20 +176,43 @@ function buildSheetModel(sheet, out, opts) {
   };
 }
 
+// Стандартная палитра Excel 97 (BIOS-порядок): icv 8..63 → элемент icv-8.
+const PALETTE_DEFAULT_XLS = [
+  [0, 0, 0], [255, 255, 255], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [255, 0, 255], [0, 255, 255],
+  [128, 0, 0], [0, 128, 0], [0, 0, 128], [128, 128, 0], [128, 0, 128], [0, 128, 128], [192, 192, 192], [128, 128, 128],
+  [153, 153, 255], [153, 51, 102], [255, 255, 204], [204, 255, 255], [102, 0, 102], [255, 128, 128], [0, 102, 204], [204, 204, 255],
+  [51, 51, 153], [51, 153, 51], [153, 51, 51], [51, 51, 51], [153, 153, 51], [153, 51, 153], [51, 153, 153], [51, 51, 51],
+  [0, 0, 0], [255, 255, 255], [255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0], [255, 0, 255], [0, 255, 255],
+  [128, 0, 0], [0, 128, 0], [0, 0, 128], [128, 128, 0], [128, 0, 128], [0, 128, 128], [192, 192, 192], [128, 128, 128],
+  [153, 153, 255], [153, 51, 102], [255, 255, 204], [204, 255, 255], [102, 0, 102], [255, 128, 128], [0, 102, 204], [204, 204, 255],
+];
+
+/** Светлая ли заливка (L > 0.72) — такие оставляем как «полосатость» прайса. */
+function isLightFill(hex) {
+  if (!hex || hex[0] !== '#' || hex.length < 7) return true;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  const L = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return L >= 0.72;
+}
+
 /** Приводит «сырые» BIFF-стили к единой структуре. */
 function deriveXlsStyles(book) {
   const g = book.global || {};
   const palette = g.palette || [];
+  // ICV (indexed colour, BIFF8) — как в эталонном xlrd: цвет хранится
+  // в палитре по индексу (icv - 8). 0..7 — системные цвета, 64/65 — «авто»
+  // (цвет текста/фона по умолчанию), 0x7FFF — системный.
+  const pal = Array.isArray(palette) && palette.length ? palette : PALETTE_DEFAULT_XLS;
+  const sysColors = { 0x00: '#000000', 0x01: '#FFFFFF', 0x02: '#FF0000', 0x03: '#00FF00', 0x04: '#0000FF', 0x05: '#FFFF00', 0x06: '#FF00FF', 0x07: '#00FFFF' };
   const color = (idx) => {
     if (idx === undefined || idx === null) return null;
-    if (idx === 64 || idx === 65 || idx === 0x7fff) return null;
-    if (idx >= 8 && idx <= 63) {
-      const p = palette[idx - 8];
-      if (p) return '#' + p.map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
-      return null;
-    }
-    const fixed = { 0x08: null, 0x09: null, 0x0a: '#FF0000', 0x0b: '#00FF00', 0x0c: '#0000FF' };
-    return fixed[idx] || null;
+    if (idx === 0x7fff || idx === 64 || idx === 65) return null;
+    if (idx < 8) return sysColors[idx] || null;
+    const p = pal[idx - 8];
+    if (!p) return null;
+    return '#' + p.map((x) => x.toString(16).padStart(2, '0')).join('').toUpperCase();
   };
   const fonts = (g.fonts || []).map((f) => ({
     name: f.name,
@@ -203,8 +226,22 @@ function deriveXlsStyles(book) {
   const xfs = (g.xfs || []).map((x) => {
     const fill = x.fill || {};
     const pattern = fill.pattern || 0;
-    const fg = pattern > 0 ? color(fill.fgIdx) : null;
-    const bg = pattern > 0 ? color(fill.bgIdx) : null;
+    // fg — цвет УЗОРА (icvFg), bg — цвет ФОНА (icvBg).
+    //   fls = 0            — заливки нет (64/65 = «авто» → null);
+    //   fls = 1 (solid)    — вся ячейка залита цветом узора;
+    //   fls > 1 (узор)     — фон = цвет фона, сверху рисуется узор.
+    // Светлые фоновые заливки нужны (полосатость прайса), а вот сплошные
+    // яркие/фиолетовые блоки только мешают читать таблицу — их не рисуем.
+    let fg = null;
+    let bg = null;
+    if (pattern >= 1) {
+      const patCol = color(fill.fgIdx);
+      const bgCol = color(fill.bgIdx);
+      const solid = pattern === 1 ? patCol : null;
+      fg = pattern === 1 ? patCol : bgCol;
+      bg = bgCol;
+      if (solid && !isLightFill(solid)) fg = bg || null;
+    }
     return {
       fontId: x.fontIndex,
       fillId: 0,
