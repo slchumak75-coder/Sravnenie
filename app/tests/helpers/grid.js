@@ -97,6 +97,36 @@ async function renderAndCheck({ xlsPath, xlsxPath }) {
       for (let k = 0; k < rs && node; k++) { availH += parseFloat(node.style.height) || 18; node = node.nextElementSibling; }
       if (availH && bh > availH * 1.08) out.push(`${side}/${name} r${tr.dataset.row}: фото выше ячейки ${bh}>${availH}`);
     }
+    // Кегль должен реально применяться к ячейке (а не только лежать в
+    // CSS-переменной): текст в таблице крупнее, чем в файле, в 1,5 раза.
+    for (const table of doc.querySelectorAll(`#grid${side} table.grid-table`)) {
+      const si = Number(table.dataset.sheet);
+      const sheet = (side === 'A' ? A : B).model.sheets[si];
+      const name = sheet.name;
+      const fontOf = (cell) => {
+        const xf = cell.s && (side === 'A' || side === 'B') ? (side === 'A' ? A : B).model.styles.xfs[cell.s] : null;
+        const f = xf && (side === 'A' ? A : B).model.styles.fonts[xf.fontId];
+        return f && f.size ? f.size : null;
+      };
+      for (const tr of table.querySelectorAll('tr[data-row]')) {
+        const row = sheet.rows.find((r) => r.r === Number(tr.dataset.row));
+        if (!row) continue;
+        for (const td of tr.querySelectorAll('td')) {
+          if (td.classList.contains('gutter') || td.classList.contains('check-col')) continue;
+          if (!td.style.fontSize) continue;
+          const px = parseFloat(td.style.fontSize);
+          if (!px) continue;
+          // хотя бы одна ячейка должна быть заметно крупнее своего кегля в файле
+          const fsz = row.cells.length ? (row.cells.find((c) => c.v !== null && c.v !== undefined) || {}).s : null;
+          const base = fsz !== null && fsz !== undefined ? fontOf(row.cells[0]) : null;
+          if (base && px < base * 1.3) {
+            out.push(`${side}/${name} r${tr.dataset.row}: кегль ${px}px не увеличен (в файле ${base})`);
+          }
+          break;
+        }
+        break;
+      }
+    }
     // Никаких «фиолетовых»/насыщенных заливок: разбор цветов .xls когда-то
     // ошибался, и сплошная светлая заливка превращалась в лиловый блок.
     for (const td of doc.querySelectorAll(`#grid${side} .grid-table td`)) {

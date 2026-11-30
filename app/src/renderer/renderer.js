@@ -218,7 +218,7 @@ function renderSide(sideKey) {
     // Масштаб (CSS zoom на обёртке листа): px остаются «логическими», поэтому
     // доли колонок и высоты строк такие же, как в Excel.
     table.style.setProperty('--font-scale', String(FONT_SCALES[state.scaleIndex]));
-    table.style.fontSize = Math.round(state.baseFontPx * FONT_SCALES[state.scaleIndex]) + 'px';
+    table.style.fontSize = Math.round(state.baseFontPx * CELL_TEXT_BOOST * FONT_SCALES[state.scaleIndex]) + 'px';
     const colgroup = document.createElement('colgroup');
     const gc = document.createElement('col');
     gc.style.width = GUTTER_WIDTH + 'px';
@@ -883,11 +883,13 @@ function styleCell(td, cell, model) {
   const font = xf.font || styles.fonts[xf.fontId];
   if (font) {
     if (font.name) td.style.fontFamily = `"${font.name}", "Segoe UI", sans-serif`;
-    // кегль из файла пишется в переменную --cell-fs, CSS умножает её на общий
-    // масштаб таблицы (--font-scale), поэтому A− / A+ работают и со «своими» шрифтами
-    // кегль ячейки × CELL_TEXT_BOOST (+5 % — поправка на Times New Roman,
-    // который в Chromium мельче, чем в Excel)
-    if (font.size) td.style.setProperty('--cell-fs', String(Math.round(font.size * 1.05 * CELL_TEXT_BOOST)) + 'px');
+    // Кегль ставим ПРЯМО ячейке. Раньше он писался в CSS-переменную --cell-fs
+    // на самой же ячейке — а переменная, объявленная на элементе, НЕ влияет на
+    // его собственный font-size (только на потомков). Из-за этого все ячейки
+    // рисовались базовыми 12 px и «+50 %» не применялся вовсе.
+    // Коэффициенты: CELL_TEXT_BOOST (просьба «+50 %») и +5 % — поправка на
+    // Times New Roman, который в Chromium мельче, чем в Excel.
+    if (font.size) td.style.fontSize = Math.round(font.size * 1.05 * CELL_TEXT_BOOST) + 'px';
     if (font.bold) td.style.fontWeight = '700';
     if (font.italic) td.style.fontStyle = 'italic';
     if (font.underline) td.style.textDecoration = 'underline';
