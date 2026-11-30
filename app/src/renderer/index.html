@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'" />
+  <title>Сравнение прайсов</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="toolbar">
+    <div class="toolbar-group">
+      <button id="btnOpenA" class="btn" title="Открыть первый файл (Ctrl+1)">Файл 1…</button>
+      <button id="btnOpenB" class="btn" title="Открыть второй файл (Ctrl+2)">Файл 2…</button>
+    </div>
+    <div class="toolbar-group grow">
+      <span class="file-chip" id="chipA">Файл 1 не выбран</span>
+      <span class="file-chip" id="chipB">Файл 2 не выбран</span>
+    </div>
+    <div class="toolbar-group">
+      <label class="threshold">
+        <span>Совпадение названий</span>
+        <input type="range" id="thresholdRange" min="30" max="100" value="60" step="1" />
+        <input type="number" id="thresholdNum" min="30" max="100" value="60" step="1" />
+        <span class="pct">%</span>
+      </label>
+      <button id="btnRefresh" class="btn" title="Пересчитать совпадения (F5)">Пересчитать</button>
+      <button id="btnExport" class="btn" title="Экспорт результатов в CSV">Экспорт</button>
+    </div>
+  </header>
+
+  <main class="split">
+    <section class="pane" id="paneA">
+      <div class="pane-header">
+        <span class="pane-title" id="titleA">Файл 1</span>
+        <span class="pane-info" id="infoA"></span>
+      </div>
+      <div class="grid-wrap" id="wrapA">
+        <div class="grid" id="gridA"></div>
+      </div>
+      <div class="hud" id="hudA"></div>
+    </section>
+    <div class="divider" id="divider" title="Потяните, чтобы изменить ширину окон"></div>
+    <section class="pane" id="paneB">
+      <div class="pane-header">
+        <span class="pane-title" id="titleB">Файл 2</span>
+        <span class="pane-info" id="infoB"></span>
+      </div>
+      <div class="grid-wrap" id="wrapB">
+        <div class="grid" id="gridB"></div>
+      </div>
+      <div class="hud" id="hudB"></div>
+    </section>
+  </main>
+
+  <div class="statusbar">
+    <span id="status">Готово. Откройте два файла .xls/.xlsx</span>
+    <span id="stats"></span>
+  </div>
+
+  <div class="popover hidden" id="popover"></div>
+  <div class="drop-overlay hidden" id="dropOverlay">
+    <div class="drop-box">Отпустите файл в окно «<span id="dropTarget">Файл</span>»</div>
+  </div>
+
+  <script src="renderer.js"></script>
+</body>
+</html>

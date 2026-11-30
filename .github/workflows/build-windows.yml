@@ -1,0 +1,74 @@
+name: Build Windows installer
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows / NSIS installer
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: app
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run tests
+        run: npm test
+
+      - name: Build installer (NSIS)
+        shell: bash
+        run: npm run build:win 2>&1 | tee build.log
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Show build log on failure
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f build.log ]; then
+            echo "::group::electron-builder log (last 120 lines)"
+            tail -n 120 build.log
+            echo "::endgroup::"
+            MSG=$(tail -n 40 build.log | tr '\r' ' ' | tr '\n' '|')
+            echo "::error title=Build failed::${MSG:0:3800}"
+          fi
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Sravnenie-Setup
+          path: |
+            app/dist/*.exe
+            app/dist/*.exe.blockmap
+            app/dist/latest.yml
+          if-no-files-found: error
+
+      - name: Publish release (only for v* tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            app/dist/*.exe
+            app/dist/latest.yml
+          generate_release_notes: true

@@ -1,0 +1,64 @@
+{
+  "name": "sravnenie",
+  "productName": "Sravnenie",
+  "version": "0.1.0",
+  "description": "Сравнение прайс-листов Excel по названиям",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/slchumak75-sketch/Sravnenie.git"
+  },
+  "main": "src/main/main.js",
+  "author": "Sravnenie",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test",
+    "build:win": "electron-builder --win nsis --x64",
+    "build:portable": "electron-builder --win portable --x64"
+  },
+  "dependencies": {
+    "fflate": "0.8.2"
+  },
+  "devDependencies": {
+    "electron": "33.2.0",
+    "electron-builder": "25.1.8",
+    "jsdom": "^25.0.1"
+  },
+  "build": {
+    "appId": "ru.sravnenie.prices",
+    "productName": "Sravnenie",
+    "copyright": "Sravnenie",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "Sravnenie-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Сравнение прайсов",
+      "installerLanguages": [
+        "ru_RU"
+      ],
+      "language": "1049"
+    }
+  }
+}
