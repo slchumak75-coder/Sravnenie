@@ -15,7 +15,7 @@ const XLS = path.join(ROOT, 'Оберег Торг октябрь 1 (1).xls');
 const XLSX = path.join(ROOT, 'Прайс ДДФ-трейд -10 ЗАМКИ 02.10.2026.xlsx');
 const hasFiles = fs.existsSync(XLS) && fs.existsSync(XLSX);
 
-test('grid: строки всех листов укладываются в единую сетку', { skip: !hasFiles, timeout: 120000 }, async () => {
+test('grid: строки всех листов укладываются в единую сетку, фото — внутри ячеек', { skip: !hasFiles, timeout: 120000 }, async () => {
   const errors = await renderAndCheck({ xlsPath: XLS, xlsxPath: XLSX });
   assert.deepStrictEqual(errors, [], `ошибки сетки (${errors.length}): ${errors.slice(0, 10).join('; ')}`);
 });
