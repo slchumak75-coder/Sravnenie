@@ -98,6 +98,31 @@ html, body {
 .pane-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pane-info { color: #6b7280; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
+/* Поиск-фильтр в шапке таблицы */
+.pane-search { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.pane-search input {
+  width: 230px;
+  max-width: 42vw;
+  padding: 4px 9px;
+  font-size: 14px;
+  font-family: var(--font-ui);
+  border: 1px solid #c4ccd8;
+  border-radius: 7px;
+  background: #fff;
+  color: #111827;
+}
+.pane-search input:focus { outline: 2px solid #9dc3ee; outline-offset: -1px; border-color: #6aa6e0; }
+.pane-search-count { font-size: 12px; color: #6b7280; white-space: nowrap; min-width: 62px; }
+.pane-search-count.has { color: #0b5aa5; font-weight: 600; }
+/* Строка, не прошедшая фильтр, скрывается целиком */
+.grid-table tr.filtered-out { display: none; }
+mark.search-hit {
+  background: #ffe680;
+  color: #111827;
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px #f2c94c;
+}
+
 .grid-wrap { position: relative; overflow: auto; flex: 1; background: #fff; }
 .grid { position: relative; }
 
@@ -173,21 +198,27 @@ html, body {
 .grid-table tr.hl-near td.gutter { color: #b98a00; }
 
 /* Кнопки-совпадения */
+/* Значок совпадения: проценты должны читаться без прищуривания —
+   кегль вдвое крупнее прежнего (10 px → 20 px), поэтому колонка расширена. */
 .match-btn {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  min-width: 26px;
-  height: 17px;
+  justify-content: center;
+  gap: 6px;
+  min-width: 64px;
+  min-height: 36px;
   margin: 1px;
-  padding: 0 5px;
+  padding: 2px 8px;
   border: 1px solid #b7d7c1;
   background: var(--match-bg);
   color: #17603a;
-  border-radius: 8px;
+  border-radius: 17px;
   font-family: var(--font-ui);
-  font-size: 10px;
-  line-height: 1;
+  /* Значок НЕ уменьшается вместе с таблицей: делим на zoom листа, чтобы на
+     экране процент оставался крупным даже при авто-подгонке по ширине. */
+  font-size: calc(26px / var(--sheet-zoom, 1));
+  font-weight: 700;
+  line-height: 1.05;
   cursor: pointer;
   vertical-align: middle;
   white-space: nowrap;
@@ -196,8 +227,8 @@ html, body {
 .match-btn.active .price { color: #dbeafe; border-left-color: rgba(255,255,255,.5); }
 .match-btn:hover { background: #d3ecdb; border-color: #8ec9a2; }
 .match-btn.active { background: #17603a; border-color: #17603a; color: #fff; }
-.match-btn .cnt { font-weight: 700; }
-.match-btn .best { opacity: .8; }
+.match-btn .cnt { font-weight: 700; font-size: 0.75em; opacity: .85; }
+.match-btn .best { font-weight: 800; letter-spacing: .01em; }
 
 /* Строка-«связка» после подсветки */
 tr.bridge-row td { height: 2px; padding: 0; border: 0; background: transparent; }
