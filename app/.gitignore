@@ -3,3 +3,6 @@ dist/
 release/
 .tools/
 *.log
+
+# локальные смоук-скрипты разработчика
+tmp-smoke/
