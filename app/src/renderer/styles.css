@@ -107,8 +107,9 @@ html, body {
   border-spacing: 0;
   table-layout: fixed;
   font-family: "Times New Roman", var(--font-ui);
-  /* кегль ячейки — как в файле; общий масштаб делает CSS zoom обёртки листа */
-  font-size: var(--cell-fs, 12px);
+  /* кегль — из файла и ставится прямо ячейке (см. styleCell); здесь только
+     базовый: 12 px × +50 % (просьба «крупнее текст») = 18 px */
+  font-size: 18px;
 }
 .grid-table td {
   border-right: 1px solid var(--grid-line);
