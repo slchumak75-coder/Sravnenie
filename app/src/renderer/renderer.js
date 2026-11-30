@@ -17,8 +17,15 @@
 const api = window.sravnenie || null;
 
 const NEAR_ROWS = 5;
-const MATCH_COL_WIDTH = 68;
+const MATCH_COL_WIDTH = 74;
 const GUTTER_WIDTH = 38;
+// Шрифт таблицы можно уменьшить/увеличить кнопками A− / A+ (в 1.5 раза по умолчанию)
+const FONT_SCALES = [0.5, 0.6, 0.65, 0.75, 1, 1.25];
+const DEFAULT_SCALE_INDEX = 3; // 0.75 от исходного
+// средняя ширина символа Times New Roman при кегле 12px (для min-width колонки)
+let FONT_W = 5.4;
+// ширина одного «символа Excel» в px при 100 % (8,43 символа ≈ 64 px)
+const CHAR_PX = 7.2;
 
 const state = {
   A: makeSide(),
@@ -26,6 +33,8 @@ const state = {
   threshold: 60,
   imageCache: new Map(),
   splitRatio: 0.5,
+  scaleIndex: DEFAULT_SCALE_INDEX,
+  baseFontPx: 12,
 };
 
 function makeSide() {
@@ -34,6 +43,8 @@ function makeSide() {
     model: null,
     products: [],
     byRow: new Map(), // "sheetIndex:row" -> [productIndex]
+    imgByRow: new Map(), // "sheetIndex:row" -> [imgIndex] (картинки могут «висеть» без ячейки)
+    imageSizes: [], // [w, h] по индексу картинки
     matches: new Map(), // productIndex -> [{index, score}]
     rowsEl: new Map(), // "sheetIndex:row" -> <tr>
     wrap: null,
@@ -74,6 +85,32 @@ async function openFile(sideKey, path) {
     side.matches = new Map();
     side.rowsEl = new Map();
     side.byRow = new Map();
+    side.imgByRow = new Map();
+    side.imgByCell = new Map();
+    // .xlsx/.xls рисуют картинку поверх сетки: строка/колонка у неё своя,
+    // поэтому индексируем все картинки листа, даже если в ячейке их нет
+    (side.model.sheets || []).forEach((sh, si) => {
+      for (const im of sh.images || []) {
+        const k = si + ':' + im.row;
+        if (!side.imgByRow.has(k)) side.imgByRow.set(k, []);
+        if (!side.imgByRow.get(k).includes(im.imgIndex)) side.imgByRow.get(k).push(im.imgIndex);
+        // «ячейка» картинки по анкору Excel: колонка+строка, где она нарисована
+        const ck = si + ':' + im.row + ':' + im.col;
+        if (!side.imgByCell.has(ck)) side.imgByCell.set(ck, []);
+        side.imgByCell.get(ck).push(im.imgIndex);
+      }
+      for (const row of sh.rows || []) {
+        for (const cell of row.cells || []) {
+          for (const ii of cell.img || []) {
+            const k = si + ':' + row.r;
+            if (!side.imgByRow.has(k)) side.imgByRow.set(k, []);
+            if (!side.imgByRow.get(k).includes(ii)) side.imgByRow.get(k).push(ii);
+          }
+        }
+      }
+    });
+    side.imageSizes = res.imageSizes || [];
+    side.byRow = side.byRow || new Map();
     side.products.forEach((p, i) => {
       const key = p.sheetIndex + ':' + p.row;
       if (!side.byRow.has(key)) side.byRow.set(key, []);
@@ -110,37 +147,109 @@ function renderSide(sideKey) {
   if (!side.model) return;
 
   const model = side.model;
-  const visibleCols = computeVisibleCols(model);
-  side.visibleCols = visibleCols;
+  // У каждого листа свой набор колонок и своя ширина — иначе на листах с
+  // «коротким» набором появлялись пустые колонки-«квадратики».
+  const colsBySheet = model.sheets.map((sh) => (sh.rows.length ? computeVisibleCols(sh) : []));
+  side.colsBySheet = colsBySheet;
+  const allCols = [...new Set(colsBySheet.flat())].sort((a, b) => a - b);
+  side.visibleCols = allCols;
 
-  const table = document.createElement('table');
-  table.className = 'grid-table';
+  // ---- Ширины колонок -----------------------------------------------------
+  // Считаем для КАЖДОГО листа отдельно и только по тем колонкам, которые на
+  // нём реально показываются: пустые/служебные колонки не должны отнимать
+  // ширину у полезных. Если лист всё равно не влезает в панель — уменьшаем
+  // масштаб всей таблицы (как «по ширине страницы» в Excel).
+  const gridWidth = panelWidth(sideKey);
+  const avail = Math.max(240, gridWidth - GUTTER_WIDTH - MATCH_COL_WIDTH - 2);
+  const skips = model.sheets.map((sh, si) => buildColSkip(sh, colsBySheet[si] || []));
+  side.sheetCols = model.sheets.map((sh, si) => (colsBySheet[si] || []).filter((c) => !skips[si].has(c)));
+  side.sheetColPx = new Map();
+  side.sheetScale = new Map();
 
-  const colgroup = document.createElement('colgroup');
-  const gc = document.createElement('col');
-  gc.style.width = GUTTER_WIDTH + 'px';
-  colgroup.appendChild(gc);
-  const mc = document.createElement('col');
-  mc.style.width = MATCH_COL_WIDTH + 'px';
-  colgroup.appendChild(mc);
-  const colPx = [];
-  for (const c of visibleCols) {
-    const w = colWidthPx(model, c);
-    colPx.push(w);
-    const col = document.createElement('col');
-    col.style.width = w + 'px';
-    colgroup.appendChild(col);
+  for (let si = 0; si < model.sheets.length; si++) {
+    const sh = model.sheets[si];
+    if (!sh.rows.length) continue;
+    const cols = side.sheetCols[si];
+    if (!cols.length) continue;
+    const natural = cols.map((c) => {
+      let w = colWidthPx(sh, c);
+      if (hasPhoto(sideKey, sh, c)) w = Math.max(w, photoColWidth(sideKey, sh, c));
+      return w;
+    });
+    const minW = cols.map((c, i) => {
+      // фото не сжимаем: оно должно быть видно «как в прайсе»
+      if (hasPhoto(sideKey, sh, c)) return natural[i];
+      // числа (цены, кол-во) — тоже не ломаем
+      if (isNumericCol(model, c)) return Math.min(48, natural[i]);
+      if (natural[i] > 120) {
+        // Текст: если колонка заполнена на большинстве строк — это наименование,
+        // ему нужна бо́льшая ширина; редкие пометки («новинка») живут в узкой.
+        const fill = colFill(sh, c);
+        return fill >= 0.4 ? 74 : 42;
+      }
+      return Math.min(50, natural[i]);
+    });
+    const minSum = minW.reduce((a, b) => a + b, 0);
+    const auto = minSum > avail ? Math.max(0.45, avail / minSum) : 1;
+    const room = avail / auto;
+    let colPx;
+    if (minSum >= room) {
+      colPx = minW.map((w) => Math.floor(w));
+    } else {
+      const extra = room - minSum;
+      const want = natural.map((w, i) => Math.max(0, w - minW[i]));
+      const wantSum = want.reduce((a, b) => a + b, 0) || 1;
+      colPx = minW.map((w, i) => Math.floor(w + (extra * want[i]) / wantSum));
+    }
+    side.sheetColPx.set(si, new Map(cols.map((c, i) => [c, colPx[i]])));
+    side.sheetScale.set(si, auto);
+    if (window.__debugRender) {
+      console.log('[cols] ' + sideKey + ' s' + si + ' ' + sh.name + ' n=' + cols.length +
+        ' minSum=' + minSum + ' auto=' + auto.toFixed(2) + ' sum=' + colPx.reduce((a, b) => a + b, 0) + ' avail=' + avail);
+    }
   }
-  table.appendChild(colgroup);
-  side.colPx = colPx;
 
-  const tbody = document.createElement('tbody');
+  // совместимость со старым кодом (подсветка/мост)
+  const allColsW = side.sheetCols[0] || allCols;
+  const colPx = allColsW.map((c) => side.sheetColPx.get(0).get(c) || 60);
+  side.colPx = colPx;
+  side.colPxByCol = new Map(allCols.map((c, i) => [c, colPx[i]]));
+
+  const sheetsWithRows = model.sheets.filter((sh) => sh.rows.length > 2);
   model.sheets.forEach((sheet, sheetIndex) => {
     if (!sheet.rows.length) return;
-    // заголовок листа (только если листов с данными больше одного)
-    const sheetsWithRows = model.sheets.filter((s) => s.rows.length > 2);
+    const visibleCols = colsBySheet[sheetIndex] || [];
+    const table = document.createElement('table');
+    table.className = 'grid-table';
+    table.dataset.sheet = String(sheetIndex);
+    // у каждого листа свой авто-масштаб: он гасит нехватку ширины
+    const sheetScale = FONT_SCALES[state.scaleIndex] * (side.sheetScale.get(sheetIndex) || 1);
+    table.style.setProperty('--font-scale', String(sheetScale));
+    table.style.fontSize = Math.round(state.baseFontPx * sheetScale) + 'px';
+    const colgroup = document.createElement('colgroup');
+    const gc = document.createElement('col');
+    gc.style.width = GUTTER_WIDTH + 'px';
+    colgroup.appendChild(gc);
+    const mc = document.createElement('col');
+    mc.style.width = MATCH_COL_WIDTH + 'px';
+    colgroup.appendChild(mc);
+    const sheetPxMap = side.sheetColPx.get(sheetIndex) || new Map();
+    visibleCols.forEach((c) => {
+      const col = document.createElement('col');
+      col.style.width = (sheetPxMap.get(c) || 60) + 'px';
+      colgroup.appendChild(col);
+    });
+    table.appendChild(colgroup);
+    const tbody = document.createElement('tbody');
+    grid.appendChild(table);
+    // «набор квадратиков»: на конкретном листе колонка может быть лишней
+    // (только «0»/«false»/служебные пометки) — не показываем её
+    // показываем только полезные колонки этого листа (без «0»/«false»/пустых)
+    const shownCols = visibleCols.filter((c) => !skips[sheetIndex].has(c));
+    side.sheetShown = side.sheetShown || new Map();
+    side.sheetShown.set(sheetIndex, shownCols);
     if (sheetsWithRows.length > 1) {
-      tbody.appendChild(makeSheetTitleRow(sheet.name, 2 + visibleCols.length));
+      tbody.appendChild(makeSheetTitleRow(sheet.name, 2 + shownCols.length));
     }
     const mergeStart = new Map();
     for (const m of sheet.merges || []) mergeStart.set(m.r0 + ',' + m.c0, m);
@@ -154,6 +263,8 @@ function renderSide(sideKey) {
       // сильно замедляют построение DOM на листах вида «Счёт» или «TDSheet»
       if (!row.cells.length && !row.height) continue;
       const tr = document.createElement('tr');
+      // высота строки — как в прайсе (из файла), масштабируется вместе со шрифтом
+      const rowPx = rowHeightPx(model, sheet, row, cellHeightHint(row, visibleCols, model, sideKey), mergeStart, rowMap);
       tr.dataset.side = sideKey;
       tr.dataset.sheet = sheetIndex;
       tr.dataset.row = row.r;
@@ -165,8 +276,8 @@ function renderSide(sideKey) {
       act.className = 'check-col sticky-left';
       tr.appendChild(act);
 
-      for (let i = 0; i < visibleCols.length; i++) {
-        const c = visibleCols[i];
+      for (let i = 0; i < shownCols.length; i++) {
+        const c = shownCols[i];
         const cell = row.cells.find((x) => x.c === c);
         const td = document.createElement('td');
         if (!cell) {
@@ -181,13 +292,38 @@ function renderSide(sideKey) {
           styleCell(td, cell, model);
           if (cell.mr) td.rowSpan = cell.mr + 1;
           if (cell.mc) td.colSpan = cell.mc + 1;
-          if (cell.img && cell.img.length) {
+          // «набор квадратиков»: пустая ячейка с заливкой (lavender-квадраты в
+          // НАВЕСНЫХ) не несёт информации — рамки/заливку не рисуем
+          if ((cell.v === null || cell.v === undefined || cell.v === '') && !cell.merged) {
+            td.style.background = '';
+            td.style.borderLeft = td.style.borderRight = td.style.borderTop = td.style.borderBottom = '';
+          }
+          // Картинки — по анкору Excel: где нарисовано, там и показываем
+          // (иначе фото прыгает в первую колонку и накрывает наименование).
+          const anchored = side.imgByCell.get(sheetIndex + ':' + row.r + ':' + c) || [];
+          const rowImgs = ((cell.img && cell.img.length) ? cell.img : anchored).slice(0, 1);
+          // Картинка из файла может быть нарисована «поверх» другой колонки:
+          // тогда в своей ячейке она выглядела бы обрезанной (набор квадратиков).
+          // Показываем её только там, где она действительно лежит.
+          if (rowImgs.length) {
             td.classList.add('img-cell');
+            const box = document.createElement('div');
+            box.className = 'img-box';
+            // картинка в исходном файле может быть в разы больше строки:
+            // рамка задаёт читаемый размер, а клик открывает её крупно
+            box.dataset.img = String(rowImgs[0]);
+            box.dataset.side = sideKey;
+            box.dataset.title = displayText(cell, model) || '';
             const img = document.createElement('img');
             img.alt = '';
             img.draggable = false;
-            td.appendChild(img);
-            loadImage(sideKey, cell.img[0], img);
+            img.loading = 'lazy';
+            const boxSize = imgBoxPx(sideKey, model, rowImgs[0], rowPx, sheetPxMap.get(c) || 60);
+            box.style.width = boxSize.w + 'px';
+            box.style.height = boxSize.h + 'px';
+            box.appendChild(img);
+            td.appendChild(box);
+            loadImage(sideKey, rowImgs[0], img);
           }
           if (cell.v !== null && cell.v !== undefined && cell.v !== '') {
             td.textContent = displayText(cell, model);
@@ -195,22 +331,20 @@ function renderSide(sideKey) {
         }
         tr.appendChild(td);
       }
-      // высота строки: явная из файла, иначе автоподбор по картинке/тексту
-      const h = rowHeightPx(model, sheet, row, cellHeightHint(row, visibleCols, model, sideKey), mergeStart, rowMap);
-      if (h) tr.style.height = h + 'px';
+      if (rowPx) tr.style.height = rowPx + 'px';
       tbody.appendChild(tr);
       side.rowsEl.set(sheetIndex + ':' + row.r, tr);
     }
+    table.appendChild(tbody);
+    // отладка: число ячеек в строке должно совпадать с числом колонок
+    if (window.__debugRender) {
+      const first = tbody.querySelector('tr[data-row]');
+      if (first) console.log('[render] ' + sideKey + ' s' + sheetIndex + ' cols=' + (2 + shownCols.length) + ' cells=' + first.children.length);
+    }
   });
-  table.appendChild(tbody);
-  grid.appendChild(table);
 
-  // отладка: убеждаемся, что число ячеек в строке совпадает с числом колонок
-  if (window.__debugRender) {
-    const first = tbody.querySelector('tr[data-row]');
-    if (first) console.log('[render] ' + sideKey + ' cols=' + (2 + visibleCols.length) + ' cells=' + first.children.length);
-  }
-
+  // масштаб применяем ПОСЛЕ расчёта ширин: он компенсирует нехватку места
+  applyScale(grid, sideKey);
   $('title' + sideKey).textContent = side.file ? side.file.name : 'Файл не выбран';
   const info = $('info' + sideKey);
   info.textContent = side.model
@@ -228,14 +362,19 @@ function makeSheetTitleRow(name, colSpan) {
   return tr;
 }
 
-function computeVisibleCols(model) {
+function computeVisibleCols(modelOrSheet) {
+  // Для таблицы «на лист» набор колонок считается по одному листу: у листов
+  // .xls разные наборы (ЗАМКИ 1,2,4..8,14,15; ЦИФРЫ 0..13), и общий набор
+  // добавлял пустые колонки-«квадратики» на каждом листе.
+  const single = !!modelOrSheet.rows;
+  const model = single ? { sheets: [modelOrSheet] } : modelOrSheet;
   // Набор столбцов определяем по СОДЕРЖИМОМУ, а не по ширине:
   // у .xls COLINFO часто задаёт ширину для столбцов вплоть до 256,
   // и по ширине в таблицу попадают десятки пустых колонок.
   const info = new Map(); // c -> { sheets:Set, hiddenSheets:Set, content:bool, boolOnly:bool }
   const bump = (c) => {
     let e = info.get(c);
-    if (!e) info.set(c, (e = { sheets: new Set(), hidden: new Set(), content: false, onlyBool: true }));
+    if (!e) info.set(c, (e = { sheets: new Set(), hidden: new Set(), content: false, onlyBool: true, values: 0, text: 0, merges: 0 }));
     return e;
   };
   model.sheets.forEach((sh, si) => {
@@ -245,11 +384,21 @@ function computeVisibleCols(model) {
     sh.colWidths.forEach((w, i) => { if (w <= 0.6) hidden.add(i); });
     for (const row of sh.rows) {
       for (const cell of row.cells) {
+        // колонка только с фотографиями (в ДДФ это колонка A) — тоже контент
+        if (cell.img && cell.img.length) {
+          const ei = bump(cell.c);
+          ei.sheets.add(si);
+          ei.content = true;
+          ei.hasImage = true;
+          if (hidden.has(cell.c)) ei.hidden.add(si);
+        }
         if (cell.v === null || cell.v === undefined || cell.v === '') continue;
         const e = bump(cell.c);
         e.sheets.add(si);
         if (hidden.has(cell.c)) e.hidden.add(si);
         e.content = true;
+        e.values++;
+        if (cell.t === 's') e.text++;
         if (cell.t !== 'b') e.onlyBool = false;
       }
     }
@@ -258,43 +407,273 @@ function computeVisibleCols(model) {
       for (let c = m.c0; c <= m.c1; c++) {
         const e = bump(c);
         e.sheets.add(si);
+        e.merges++;
         if (hidden.has(c)) e.hidden.add(si);
       }
     }
   });
   const out = [];
+  let last = -1;
   for (const c of [...info.keys()].sort((a, b) => a - b)) {
     const e = info.get(c);
     if (!e.content) continue;             // пустой столбец
     if (e.hidden.size === e.sheets.size) continue; // скрыт везде, где есть данные
     if (e.onlyBool) continue;             // только булевы остатки формул
     out.push(c);
+    last = c;
+  }
+  // Колонка-«украшение»: значений почти нет (или нет вовсе), а объединений
+  // много — это пустые квадратики справа («Примечание» в НАВЕСНЫХ и т.п.).
+  for (let i = out.length - 1; i >= 0; i--) {
+    const c = out[i];
+    const e = info.get(c);
+    if (e.hasImage) continue;
+    if (e.merges > 0 && e.values <= 2) out.splice(i, 1);
   }
   return out;
 }
 
-function colWidthPx(model, c) {
-  let maxW = 8.43;
-  for (const sh of model.sheets) {
-    if (sh.colWidths[c] !== undefined && sh.colWidths[c] > maxW) maxW = sh.colWidths[c];
+/** Применить текущий масштаб шрифта к таблице (вызывается при каждой перерисовке). */
+function applyScale(grid, sideKey) {
+  // итоговый масштаб = кнопки A−/A+ × авто-подгонка листа под ширину панели
+  grid.style.setProperty('--font-scale', String(FONT_SCALES[state.scaleIndex]));
+  for (const table of grid.querySelectorAll('table.grid-table')) {
+    const si = Number(table.dataset.sheet || 0);
+    const map = state[sideKey] && state[sideKey].sheetScale;
+    const auto = (map && map.get(si)) || 1;
+    const scale = FONT_SCALES[state.scaleIndex] * auto;
+    table.style.setProperty('--font-scale', String(scale));
+    table.style.fontSize = Math.round(state.baseFontPx * scale) + 'px';
   }
-  return Math.max(24, Math.min(430, Math.round(maxW * 7) + 6));
 }
 
+/** Уменьшить (−1) или увеличить (+1) шрифт таблиц и перерисовать обе панели. */
+function changeScale(dir) {
+  const next = Math.min(FONT_SCALES.length - 1, Math.max(0, state.scaleIndex + dir));
+  if (next === state.scaleIndex) return;
+  state.scaleIndex = next;
+  // ширина символа для расчёта колонок пропорциональна кеглю
+  FONT_W = 5.4 * FONT_SCALES[state.scaleIndex] / FONT_SCALES[DEFAULT_SCALE_INDEX];
+  rowImgCache.A.clear();
+  rowImgCache.B.clear();
+  for (const sideKey of ['A', 'B']) {
+    if (state[sideKey].model) renderSide(sideKey);
+  }
+  updateChips();
+  const label = $('scaleLabel');
+  if (label) label.textContent = Math.round(FONT_SCALES[state.scaleIndex] * 100) + '%';
+}
+/**
+ * Какие колонки на каких листах не показывать.
+ * В .xls «0» и «false» — остатки формул, а «Примечание» часто пустая.
+ * Такие колонки дают пустые рамки-«квадратики».
+ */
+function buildColSkip(sh, visibleCols) {
+  const skip = new Set();
+  for (const c of visibleCols) {
+      let vals = 0;
+      let zeros = 0;
+      let bools = 0;
+      let texts = 0;
+      let imgs = 0;
+      let longest = 0;
+      for (const row of sh.rows) {
+        for (const cell of row.cells) {
+          if (cell.c !== c) continue;
+          if (cell.img && cell.img.length) imgs++;
+          if (cell.v === null || cell.v === undefined || cell.v === '') continue;
+          vals++;
+          if (cell.t === 'n' && Number(cell.v) === 0) zeros++;
+          else if (cell.t === 'b') bools++;
+          else if (cell.t === 's') { texts++; longest = Math.max(longest, String(cell.v).length); }
+        }
+      }
+      // пустая колонка (только картинки учтены отдельно) или «только нули/false»
+      if (!imgs && (vals === 0 || zeros + bools === vals)) skip.add(c);
+      // «Примечание»-пустышка: одно короткое слово в заголовке и больше ничего
+      else if (!imgs && vals === 1 && texts === 1 && longest <= 20) skip.add(c);
+    }
+  return skip;
+}
+/** Доля строк листа, где в колонке есть значение (для оценки «важности»). */
+function colFill(sh, c) {
+  const rows = sh.rows.length || 1;
+  let n = 0;
+  for (const row of sh.rows) {
+    const cell = row.cells.find((x) => x.c === c);
+    if (cell && cell.v !== null && cell.v !== undefined && cell.v !== '') n++;
+  }
+  return n / rows;
+}
+/** Числовая ли колонка (цены, количества): такие не переносим по словам. */
+function isNumericCol(model, col) {
+  let nums = 0;
+  let others = 0;
+  for (const sh of model.sheets) {
+    for (const row of sh.rows) {
+      const cell = row.cells.find((x) => x.c === col);
+      if (!cell || cell.v === null || cell.v === undefined || cell.v === '') continue;
+      if (cell.t === 'n') nums++;
+      else others++;
+    }
+  }
+  return nums > 0 && others === 0;
+}
+
+/** Есть ли в колонке фотографии (конкретного листа). */
+function hasPhoto(sideKey, sh, col) {
+  if ((sh.images || []).some((im) => im.col === col)) return true;
+  for (const row of sh.rows) {
+    if (row.cells.some((x) => x.c === col && x.img && x.img.length)) return true;
+  }
+  return false;
+}
+
+/**
+ * Ширина колонки, если в ней лежат фотографии: фото должно занимать высоту
+ * строки «как в прайсе», значит колонке нужна его ширина по пропорциям.
+ */
+function photoColWidth(sideKey, sh, col) {
+  const side = state[sideKey];
+  // Ширина фото в прайсе разная (57…133 px), поэтому берём не максимум, а
+  // медиану: колонка получается «как в прайсе», но не раздувается в ширь.
+  const widths = [];
+  for (const im of sh.images || []) {
+    if (im.col !== col) continue;
+    const anchor = anchorSizePx(sideKey, side.model, im.imgIndex);
+    if (anchor && anchor.w > 8) widths.push(anchor.w);
+  }
+  if (!widths.length) return 0;
+  widths.sort((a, b) => a - b);
+  const median = widths[Math.floor(widths.length / 2)];
+  return Math.round(median) + 6;
+}
+
+/** Числовая ли колонка (цены, количества): такие не переносим по словам. */
+function isNumericCol(model, col) {
+  let nums = 0;
+  let others = 0;
+  for (const sh of model.sheets) {
+    for (const row of sh.rows) {
+      const cell = row.cells.find((x) => x.c === col);
+      if (!cell || cell.v === null || cell.v === undefined || cell.v === '') continue;
+      if (cell.t === 'n') nums++;
+      else others++;
+    }
+  }
+  return nums > 0 && others === 0;
+}
+
+/** Есть ли в колонке фотографии (конкретного листа). */
+function hasPhoto(sideKey, sh, col) {
+  if ((sh.images || []).some((im) => im.col === col)) return true;
+  for (const row of sh.rows) {
+    if (row.cells.some((x) => x.c === col && x.img && x.img.length)) return true;
+  }
+  return false;
+}
+
+/**
+ * Ширина колонки, если в ней лежат фотографии: фото должно занимать высоту
+ * строки «как в прайсе», значит колонке нужна его ширина по пропорциям.
+ */
+function photoColWidth(sideKey, sh, col) {
+  const side = state[sideKey];
+  // размеры берём из анкора: именно так фото нарисовано в прайсе
+  let need = 0;
+  let seen = 0;
+  for (const im of sh.images || []) {
+    if (im.col !== col) continue;
+    if (seen++ >= 60) break;
+    const anchor = anchorSizePx(sideKey, side.model, im.imgIndex);
+    if (!anchor) continue;
+    need = Math.max(need, Math.min(anchor.w, 160) + 6);
+  }
+  return need;
+}
+
+/** Ширина панели в px (окно ещё не показано → берём размер окна). */
+function panelWidth(sideKey) {
+  const grid = $('grid' + sideKey);
+  const wrap = $('wrap' + sideKey);
+  const el = grid || wrap;
+  const w = el && el.clientWidth ? el.clientWidth : Math.floor(window.innerWidth * state.splitRatio) - 8;
+  return Math.max(240, w);
+}
+
+function colWidthPx(modelOrSheet, c) {
+  // Ширину считаем по КОНКРЕТНОМУ листу: у «Цифр и прочего» и «Замков» одни и
+  // те же номера колонок означают разное, и общий максимум раздувал таблицу.
+  const sheets = modelOrSheet.sheets ? modelOrSheet.sheets : [modelOrSheet];
+  let maxW = 0;
+  let longestWord = 0;
+  for (const sh of sheets) {
+    if (sh.colWidths[c] !== undefined && sh.colWidths[c] > maxW) maxW = sh.colWidths[c];
+    for (const row of sh.rows) {
+      const cell = row.cells.find((x) => x.c === c);
+      if (!cell || cell.v === null || cell.v === undefined || cell.v === '') continue;
+      // Самое длинное СЛОВО не должно переноситься по буквам; числа
+      // («60,96») тоже считаем словами — иначе они ломаются на две строки.
+      const txt = typeof cell.v === 'number' ? displayNumber(cell.v) : String(cell.v);
+      for (const word of txt.split(/\s+/)) longestWord = Math.max(longestWord, word.length);
+    }
+  }
+  // ширина из файла: не больше 200 px (иначе колонка-фото раздувается)
+  const fromFile = Math.min(200, Math.round(maxW * CHAR_PX) + 6);
+  const byContent = Math.round(longestWord * FONT_W) + 8;
+  return Math.max(36, Math.min(320, Math.max(fromFile, byContent)));
+}
+
+/**
+ * Подсказка по высоте строки: если в строке есть картинка, строка должна быть
+ * не ниже «читаемой» картинки (как в прайсе, где товар — это фото + текст).
+ * В файлах высота строк с фото уже задана, но в .xls часть строк без height.
+ */
 function cellHeightHint(row, visibleCols, model, sideKey) {
-  let hint = 0;
   const sheet = model.sheets[Number(row.sheetIndex)] || null;
+  if (!sheet) return 0;
+  if (!(sideKey in rowImgCache)) rowImgCache[sideKey] = new Map();
+  const cache = rowImgCache[sideKey];
+  const key = Number(row.sheetIndex) + ':' + row.r;
+  if (cache.has(key)) return cache.get(key);
+  let hint = 0;
+  const byRow = state[sideKey] && state[sideKey].imgByRow;
+  for (const cell of row.cells) {
+    const idxs = (cell.img && cell.img.length) ? cell.img : (byRow && byRow.get ? byRow.get(row.r) || [] : []);
+    if (!idxs.length) continue;
+    const size = imageSize(model, idxs[0]);
+    if (!size) continue;
+    // минимальная высота — натуральная высота фото (при сильном уменьшении
+    // картинка не должна превращаться в марку); строки с высотой из файла
+    // всё равно останутся «как в прайсе»
+    hint = Math.max(hint, Math.min(220, Math.max(28, Math.round(size.h))));
+  }
+  cache.set(key, hint);
   return hint;
+}
+
+/** Натуральный размер картинки в пикселях (приходит из главного процесса). */
+function imageSize(model, imgIndex) {
+  const sideKey = state.A.model === model ? 'A' : 'B';
+  const sizes = state[sideKey] && state[sideKey].imageSizes;
+  if (!sizes || !sizes[imgIndex]) return null;
+  const [w, h] = sizes[imgIndex];
+  return w > 0 && h > 0 ? { w, h } : null;
 }
 
 function rowHeightPx(model, sheet, row, hint, mergeStart, rowMap) {
   if (row.height && row.height > 0) {
-    const px = Math.round(row.height * 96 / 72);
+    // высота из файла — «как в прайсе» (в pt: строка 72 pt = 96 px в Excel 100 %).
+    // Шрифт при этом можно свободно уменьшать — фото останется своего размера.
+    const px = Math.round((row.height * 96) / 72);
     return Math.max(12, Math.min(px, 1400));
   }
-  // строки с картинками в этих прайсах всегда имеют явную высоту;
+  // строки без высоты: минимум 18 px, но картинка требует больше
   return Math.max(18, hint || 0);
 }
+
+// кэш подсказок высоты по строкам (сбрасывается при смене масштаба)
+const rowImgCache = { A: new Map(), B: new Map() };
 
 function styleCell(td, cell, model) {
   const styles = model.styles || {};
@@ -303,7 +682,9 @@ function styleCell(td, cell, model) {
   const font = xf.font || styles.fonts[xf.fontId];
   if (font) {
     if (font.name) td.style.fontFamily = `"${font.name}", "Segoe UI", sans-serif`;
-    if (font.size) td.style.fontSize = Math.max(8, Math.round(font.size * 1.05)) + 'px';
+    // кегль из файла пишется в переменную --cell-fs, CSS умножает её на общий
+    // масштаб таблицы (--font-scale), поэтому A− / A+ работают и со «своими» шрифтами
+    if (font.size) td.style.setProperty('--cell-fs', String(Math.round(font.size * 1.05)) + 'px');
     if (font.bold) td.style.fontWeight = '700';
     if (font.italic) td.style.fontStyle = 'italic';
     if (font.underline) td.style.textDecoration = 'underline';
@@ -359,6 +740,11 @@ function borderWidth(style) {
   return '1px';
 }
 
+function displayNumber(v) {
+  if (Number.isInteger(v)) return String(v);
+  return String(Math.round(v * 100) / 100).replace('.', ',');
+}
+
 function displayText(cell, model) {
   if (cell.v === null || cell.v === undefined) return '';
   if (cell.t === 'n' && typeof cell.v === 'number') {
@@ -374,6 +760,124 @@ function displayText(cell, model) {
 // ---------------------------------------------------------------------------
 
 const imgQueue = new Map();
+
+/** Крупный предпросмотр картинки из ячейки. */
+function openImageViewer(sideKey, imgIndex, title) {
+  const viewer = $('imgViewer');
+  if (!viewer) return;
+  const img = viewer.querySelector('img');
+  const cap = viewer.querySelector('.img-viewer-cap');
+  img.removeAttribute('src');
+  cap.textContent = title || '';
+  viewer.classList.remove('hidden');
+  const cached = state.imageCache.get(sideKey + ':' + imgIndex);
+  if (cached) {
+    img.src = cached;
+  } else {
+    callMain('getImage', { side: sideKey, index: imgIndex }).then((res) => {
+      if (!res || !res.dataUrl) return;
+      state.imageCache.set(sideKey + ':' + imgIndex, res.dataUrl);
+      img.src = res.dataUrl;
+    });
+  }
+}
+
+/**
+ * Размер фото так, как оно нарисовано в прайсе (анкор Excel): высота — по
+ * строкам/смещениям анкора, ширина — по пропорциям картинки.
+ * Для .xlsx смещения в EMU (1 px = 9525), для .xls — в 1/1024 колонки и 1/256 строки.
+ */
+function anchorSizePx(sideKey, model, imgIndex) {
+  const side = state[sideKey];
+  const si = model.sheets.findIndex((sh) => (sh.images || []).some((im) => im.imgIndex === imgIndex));
+  if (si < 0) return null;
+  const sh = model.sheets[si];
+  const im = (sh.images || []).find((x) => x.imgIndex === imgIndex);
+  if (!im) return null;
+  const rowH = (r) => {
+    const row = sh.rows.find((x) => x.r === r);
+    return row && row.height ? Math.round((row.height * 96) / 72) : 18;
+  };
+  const colW = (c) => (sh.colWidths[c] !== undefined ? Math.round(sh.colWidths[c] * CHAR_PX) + 6 : 64);
+  const isXlsx = !!(im.dx2 > 4096 || im.dy2 > 4096); // EMU-порядок величин
+  if (isXlsx) {
+    // EMU
+    const emu = (v) => v / 9525;
+    let h = 0;
+    if (im.row2 !== undefined && im.row2 > im.row) {
+      h = rowH(im.row) - emu(im.y);
+      for (let r = im.row + 1; r < im.row2; r++) h += rowH(r);
+      h += emu(im.dy2);
+    } else {
+      h = emu(im.dy2 - im.y);
+    }
+    let w = 0;
+    if (im.col2 !== undefined && im.col2 > im.col) {
+      w = colW(im.col) - emu(im.dx1);
+      for (let c = im.col + 1; c < im.col2; c++) w += colW(c);
+      w += emu(im.dx2);
+    } else {
+      w = emu(im.dx2 - im.dx1);
+    }
+    if (h > 4 && w > 4) return { w: Math.round(w), h: Math.round(h) };
+    return null;
+  }
+  // .xls: dx в 1/1024 ширины колонки, dy в 1/256 высоты строки
+  let h = 0;
+  if (im.row2 !== undefined && im.row2 > im.row) {
+    h = rowH(im.row) * (1 - (im.dy1 || 0) / 256);
+    for (let r = im.row + 1; r < im.row2; r++) h += rowH(r);
+    h += rowH(im.row2) * ((im.dy2 || 0) / 256);
+  } else {
+    h = rowH(im.row) * (((im.dy2 || 0) - (im.dy1 || 0)) / 256);
+  }
+  let w = 0;
+  if (im.col2 !== undefined && im.col2 > im.col) {
+    w = colW(im.col) * (1 - (im.dx1 || 0) / 1024);
+    for (let c = im.col + 1; c < im.col2; c++) w += colW(c);
+    w += colW(im.col2) * ((im.dx2 || 0) / 1024);
+  } else {
+    w = colW(im.col) * (((im.dx2 || 0) - (im.dx1 || 0)) / 1024);
+  }
+  if (h > 4 && w > 4) return { w: Math.round(w), h: Math.round(h) };
+  return null;
+}
+
+/**
+ * Размер картинки на экране — «как в прайсе»: фото занимает всю высоту своей
+ * строки (Excel рисует его поверх сетки), ширина — по пропорциям оригинала,
+ * но не больше колонки, в которой оно лежит.
+ */
+function imgBoxPx(sideKey, model, imgIndex, rowPx, colPx) {
+  const size = imageSize(model, imgIndex);
+  // «как в прайсе»: реальный размер из анкора Excel
+  // «Как в прайсе» — это ПРОПОРЦИИ и масштаб фото из файла; абсолютный размер
+  // пересчитываем в размер экрана (Excel ≈ 100 px на дюйм, экран ≈ 96).
+  const anchor = anchorSizePx(sideKey, model, imgIndex);
+  if (anchor) {
+    const k0 = 96 / 100;
+    let w = Math.max(16, Math.round(anchor.w * k0));
+    let h = Math.max(16, Math.round(anchor.h * k0));
+    const maxW = Math.max(24, (colPx || 60) - 3);
+    if (w > maxW) {
+      const k = maxW / w;
+      w = maxW;
+      h = Math.max(16, Math.round(h * k));
+    }
+    return { w, h };
+  }
+  const maxH = Math.max(24, Math.round((rowPx || 60) - 2));
+  const maxW = Math.max(24, Math.round((colPx || 60) - 3));
+  if (!size || !size.w || !size.h) return { w: Math.min(maxH, maxW), h: maxH };
+  const scale = maxH / size.h;
+  let w = Math.round(size.w * scale);
+  let h = maxH;
+  if (w > maxW) {
+    w = maxW;
+    h = Math.max(18, Math.round((size.h * w) / size.w));
+  }
+  return { w: Math.max(18, w), h: Math.max(18, h) };
+}
 
 function loadImage(sideKey, imgIndex, imgEl) {
   const key = sideKey + ':' + imgIndex;
@@ -445,8 +949,18 @@ function updateAllChips() {
       const btn = document.createElement('button');
       btn.className = 'match-btn';
       const count = matches.length;
-      btn.innerHTML = `<span class="cnt">${count}</span><span class="best">${Math.round(best.score * 100)}%</span>`;
-      btn.title = count === 1 ? 'Показать пару' : `Найдено пар: ${count}. Нажмите для выбора`;
+      // в значке сразу видно число пар, лучший процент и цену лучшей пары
+      btn.innerHTML =
+        `<span class="cnt">${count}</span>` +
+        `<span class="best">${Math.round(best.score * 100)}%</span>` +
+        (best.price !== null && best.price !== undefined && best.price !== ''
+          ? `<span class="price">${esc(priceText(best.price))}</span>`
+          : '');
+      btn.title =
+        (count === 1 ? 'Показать пару' : `Найдено пар: ${count}. Нажмите для выбора`) +
+        (best.price !== null && best.price !== undefined && best.price !== ''
+          ? `\nЦена найденного товара: ${esc(priceText(best.price))}`
+          : '');
       btn.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
@@ -464,10 +978,23 @@ function collectMatches(side, idxs) {
   for (const pi of idxs) {
     for (const m of side.matches.get(pi) || []) {
       const prev = seen.get(m.index);
-      if (!prev || m.score > prev.score) seen.set(m.index, m);
+      if (!prev || m.score > prev.score) {
+        // цену берём у найденного товара: пользователь должен видеть,
+        // совпал ли не только название, но и цена
+        const p = side.products[m.index];
+        seen.set(m.index, { ...m, price: p && p.price !== undefined ? p.price : null });
+      }
     }
   }
   return [...seen.values()].sort((a, b) => b.score - a.score);
+}
+
+/** Цена для показа: 60,96 (без «₽»: в прайсах рубли подразумеваются). */
+function priceText(v) {
+  if (v === null || v === undefined || v === '') return '';
+  const n = Number(v);
+  if (!Number.isFinite(n)) return String(v);
+  return displayNumber(n);
 }
 
 // ---------------------------------------------------------------------------
@@ -529,11 +1056,18 @@ function highlightAndScroll(sideKey, product) {
   const bridge = document.createElement('tr');
   bridge.className = 'bridge-row';
   const td = document.createElement('td');
-  td.colSpan = 2 + (side.visibleCols ? side.visibleCols.length : 0);
+  const shown = side.sheetShown && side.sheetShown.get(product.sheetIndex);
+  td.colSpan = 2 + (shown ? shown.length : side.visibleCols ? side.visibleCols.length : 0);
   const div = document.createElement('div');
   div.className = 'bridge';
   const sheetName = side.model.sheets[product.sheetIndex] ? side.model.sheets[product.sheetIndex].name : '';
-  div.innerHTML = `<b>${esc(side.file ? side.file.name : 'файл')}</b> · лист «${esc(sheetName)}» · строка ${product.row + 1}`;
+  const pPrice = product.price !== null && product.price !== undefined && product.price !== ''
+    ? ` · цена ${esc(priceText(product.price))}`
+    : '';
+  const pColor = product.color ? ` · ${esc(product.color)}` : '';
+  div.innerHTML =
+    `<b>${esc(side.file ? side.file.name : 'файл')}</b> · лист «${esc(sheetName)}» · строка ${product.row + 1}` +
+    pColor + pPrice;
   td.appendChild(div);
   bridge.appendChild(td);
   tr.parentElement.insertBefore(bridge, tr);
@@ -556,7 +1090,10 @@ function showHud(sideKey, product) {
   hud.innerHTML = '';
   const text = document.createElement('span');
   text.className = 'hud-text';
-  text.textContent = `Лист «${sheetName}», строка ${product.row + 1}: ${product.name}`;
+  const priceStr = product.price !== null && product.price !== undefined && product.price !== ''
+    ? ` · ${priceText(product.price)}`
+    : '';
+  text.textContent = `Лист «${sheetName}», строка ${product.row + 1}: ${product.name}${priceStr}`;
   hud.appendChild(text);
   const up = document.createElement('button');
   up.className = 'hud-btn';
@@ -636,8 +1173,12 @@ function showPopover(anchor, fromSideKey, matches) {
     sh.className = 'sheet';
     const sheetName = other.model.sheets[p.sheetIndex] ? other.model.sheets[p.sheetIndex].name : '';
     sh.textContent = `${sheetName} · стр. ${p.row + 1}`;
+    const pr = document.createElement('div');
+    pr.className = 'price';
+    pr.textContent = priceText(p.price);
     item.appendChild(sc);
     item.appendChild(nm);
+    item.appendChild(pr);
     item.appendChild(sh);
     item.addEventListener('click', () => {
       pop.classList.add('hidden');
@@ -684,6 +1225,31 @@ function bindUi() {
   $('btnOpenB').addEventListener('click', () => pickFile('B'));
   $('btnRefresh').addEventListener('click', () => recalc());
   $('btnExport').addEventListener('click', () => exportCsv());
+  // окно изменило размер / пользователь потянул разделитель — пересчитываем ширины,
+  // чтобы вся таблица по-прежнему помещалась в панель
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+      for (const sideKey of ['A', 'B']) if (state[sideKey].model) renderSide(sideKey);
+    }, 200);
+  });
+  const sl = $('scaleLabel');
+  if (sl) sl.textContent = Math.round(FONT_SCALES[state.scaleIndex] * 100) + '%';
+  FONT_W = 5.4 * FONT_SCALES[state.scaleIndex] / FONT_SCALES[DEFAULT_SCALE_INDEX];
+  $('btnFontMinus').addEventListener('click', () => changeScale(-1));
+  $('btnFontPlus').addEventListener('click', () => changeScale(1));
+  // клик по картинке — крупный предпросмотр (в таблице она маленькая)
+  document.addEventListener('click', (e) => {
+    const box = e.target.closest && e.target.closest('.img-box');
+    if (box) {
+      openImageViewer(box.dataset.side, Number(box.dataset.img), box.dataset.title || '');
+      return;
+    }
+    if (e.target.id === 'imgViewer' || e.target.classList && e.target.classList.contains('img-viewer-close')) {
+      $('imgViewer').classList.add('hidden');
+    }
+  });
   const range = $('thresholdRange');
   const num = $('thresholdNum');
   let timer = null;
@@ -736,7 +1302,12 @@ function bindUi() {
     $('paneA').style.flex = `0 0 ${ratio * 100}%`;
     $('paneB').style.flex = `0 0 ${100 - ratio * 100}%`;
   });
-  window.addEventListener('mouseup', () => (dragging = false));
+  window.addEventListener('mouseup', () => {
+    if (!dragging) return;
+    dragging = false;
+    // после перетаскивания разделителя пересчитываем ширины колонок
+    for (const sideKey of ['A', 'B']) if (state[sideKey].model) renderSide(sideKey);
+  });
 
   // drag&drop файлов
   const overlay = $('dropOverlay');

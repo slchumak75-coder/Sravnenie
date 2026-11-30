@@ -597,9 +597,18 @@ function parseDrawingXml(xml, drawingPath, sheetRels, files, images, sheet) {
       : 'bin';
     const imgIndex = images.length;
     images.push({ index: imgIndex, kind, data: Buffer.from(data) });
+    const col2 = to ? parseInt((childByName(to, 'col') || { text: String(col) }).text, 10) : col;
+    const row2 = to ? parseInt((childByName(to, 'row') || { text: String(row) }).text, 10) : row;
     sheet.images.push({
-      row: Math.min(row, to ? parseInt((childByName(to, 'row') || { text: String(row) }).text, 10) : row),
-      col: Math.min(col, to ? parseInt((childByName(to, 'col') || { text: String(col) }).text, 10) : col),
+      row: Math.min(row, row2),
+      col: Math.min(col, col2),
+      row2: Math.max(row, row2),
+      col2: Math.max(col, col2),
+      // смещения в EMU (1 px = 9525 EMU) — по ним считаем реальный размер фото
+      x: from && childByName(from, 'colOff') ? parseInt(childByName(from, 'colOff').text, 10) : 0,
+      y: from && childByName(from, 'rowOff') ? parseInt(childByName(from, 'rowOff').text, 10) : 0,
+      dx2: to && childByName(to, 'colOff') ? parseInt(childByName(to, 'colOff').text, 10) : 0,
+      dy2: to && childByName(to, 'rowOff') ? parseInt(childByName(to, 'rowOff').text, 10) : 0,
       imgIndex,
       cx: ext && ext.attrs.cx ? parseInt(ext.attrs.cx, 10) : 0,
       cy: ext && ext.attrs.cy ? parseInt(ext.attrs.cy, 10) : 0,

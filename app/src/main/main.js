@@ -39,7 +39,11 @@ function createWindow() {
     },
   });
   ws.win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  ws.win.once('ready-to-show', () => ws.win.show());
+  // сравнение двух прайсов «в ширину»: по умолчанию — развёрнутое окно
+  ws.win.once('ready-to-show', () => {
+    ws.win.maximize();
+    ws.win.show();
+  });
   ws.win.on('closed', () => {
     ws.win = null;
   });
@@ -140,6 +144,8 @@ ipcMain.handle('openFile', async (_e, { path: filePath, side }) => {
       file: entry.file,
       model: entry.model,
       products: entry.products,
+      // только размеры (без байтов): по ним таблица рисует фото «как в прайсе»
+      imageSizes: (entry.images || []).map((im) => [im.w || 0, im.h || 0]),
     };
   } catch (err) {
     console.error(err);
