@@ -3,6 +3,10 @@
   "productName": "Sravnenie",
   "version": "0.1.0",
   "description": "Сравнение прайс-листов Excel по названиям",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/slchumak75-sketch/Sravnenie.git"
+  },
   "main": "src/main/main.js",
   "author": "Sravnenie",
   "license": "MIT",
