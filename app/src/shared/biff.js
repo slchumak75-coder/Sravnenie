@@ -823,6 +823,8 @@ function applyDrawing(sheet, data, images) {
     sheet.images.push({
       row: Math.min(sh.anchor.row1, sh.anchor.row2),
       col: Math.min(sh.anchor.col1, sh.anchor.col2),
+      row2: Math.max(sh.anchor.row1, sh.anchor.row2),
+      col2: Math.max(sh.anchor.col1, sh.anchor.col2),
       x: sh.anchor.dx1 || 0,
       y: sh.anchor.dy1 || 0,
       cx: sh.cx || 0,

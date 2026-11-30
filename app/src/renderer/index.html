@@ -23,6 +23,11 @@
         <input type="number" id="thresholdNum" min="30" max="100" value="60" step="1" />
         <span class="pct">%</span>
       </label>
+      <div class="scale-group" title="Размер шрифта и картинок таблиц">
+        <button id="btnFontMinus" class="btn small" title="Меньше шрифт">A−</button>
+        <span id="scaleLabel" class="scale-label">75%</span>
+        <button id="btnFontPlus" class="btn small" title="Больше шрифт">A+</button>
+      </div>
       <button id="btnRefresh" class="btn" title="Пересчитать совпадения (F5)">Пересчитать</button>
       <button id="btnExport" class="btn" title="Экспорт результатов в CSV">Экспорт</button>
     </div>
@@ -58,6 +63,10 @@
   </div>
 
   <div class="popover hidden" id="popover"></div>
+  <div class="img-viewer hidden" id="imgViewer" title="Нажмите, чтобы закрыть">
+    <img alt="" />
+    <div class="img-viewer-cap"></div>
+  </div>
   <div class="drop-overlay hidden" id="dropOverlay">
     <div class="drop-box">Отпустите файл в окно «<span id="dropTarget">Файл</span>»</div>
   </div>

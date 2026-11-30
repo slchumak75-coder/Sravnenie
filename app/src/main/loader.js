@@ -9,6 +9,7 @@ const { parseXls } = require('../shared/biff');
 const { parseXlsx } = require('../shared/xlsx-read');
 const { buildModel, deriveXlsStyles } = require('../shared/model');
 const { collectProducts } = require('../shared/cells');
+const { imageSize } = require('../shared/img-size');
 
 /** Загружает книгу и возвращает { model, products, images }. */
 async function loadWorkbook(filePath) {
@@ -71,7 +72,18 @@ async function loadWorkbook(filePath) {
       });
     }
   });
-  const images = (book.global.images || []).map((img) => ({ kind: img.kind, data: img.data }));
+  // Размеры картинок считаем здесь: в окно (renderer) уходят только сами
+  // картинки по запросу, а таблице нужно знать натуральные w/h «как в прайсе».
+  const images = (book.global.images || []).map((img) => ({
+    kind: img.kind,
+    data: img.data,
+    w: 0,
+    h: 0,
+  }));
+  images.forEach((img) => {
+    const size = imageSize(img);
+    if (size) { img.w = size.w; img.h = size.h; }
+  });
   return { model, products, images };
 }
 

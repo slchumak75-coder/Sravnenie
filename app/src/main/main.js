@@ -140,6 +140,8 @@ ipcMain.handle('openFile', async (_e, { path: filePath, side }) => {
       file: entry.file,
       model: entry.model,
       products: entry.products,
+      // только размеры (без байтов): по ним таблица рисует фото «как в прайсе»
+      imageSizes: (entry.images || []).map((im) => [im.w || 0, im.h || 0]),
     };
   } catch (err) {
     console.error(err);
