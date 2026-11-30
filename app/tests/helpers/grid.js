@@ -68,6 +68,7 @@ async function renderAndCheck({ xlsPath, xlsxPath }) {
   await w.__sravnenie.openFile('B', xlsxPath);
   await new Promise((r) => setTimeout(r, 15000));
   const out = [];
+  const projRoot = () => path.join(__dirname, '..', '..');
   for (const side of ['A', 'B']) {
     const doc = w.document;
     for (const table of doc.querySelectorAll(`#grid${side} table.grid-table`)) {
@@ -125,6 +126,19 @@ async function renderAndCheck({ xlsPath, xlsxPath }) {
           break;
         }
         break;
+      }
+    }
+    // Процент совпадения должен читаться: значок не мельче 18 px на экране
+    // (с учётом zoom листа) и не вылезает из своей колонки.
+    {
+      const css = fs.readFileSync(path.join(projRoot(), 'src', 'renderer', 'styles.css'), 'utf8');
+      const m = /font-size:\s*calc\((\d+)px \/ var\(--sheet-zoom/.exec(css);
+      const base = m ? Number(m[1]) : 0;
+      const boxes = [...doc.querySelectorAll(`#grid${side} .sheet-zoom`)];
+      const zoom = boxes.length ? parseFloat(boxes[0].style.zoom) || 1 : 1;
+      const onScreen = base * zoom;
+      if (!base || onScreen < 18) {
+        out.push(`${side}: процент совпадения слишком мелкий — ${onScreen.toFixed(1)}px на экране (нужно ≥18)`);
       }
     }
     // Никаких «фиолетовых»/насыщенных заливок: разбор цветов .xls когда-то

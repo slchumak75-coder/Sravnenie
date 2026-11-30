@@ -17,7 +17,7 @@
 const api = window.sravnenie || null;
 
 const NEAR_ROWS = 5;
-const MATCH_COL_WIDTH = 74;
+const MATCH_COL_WIDTH = 140; // крупный значок процента (было 74)
 const GUTTER_WIDTH = 38;
 // Шрифт таблицы можно уменьшить/увеличить кнопками A− / A+ (в 1.5 раза по умолчанию)
 const FONT_SCALES = [0.5, 0.6, 0.65, 0.75, 1, 1.25];
@@ -40,6 +40,8 @@ const state = {
   imageCache: new Map(),
   splitRatio: 0.5,
   scaleIndex: DEFAULT_SCALE_INDEX,
+  // поиск-фильтр по таблице (своя строка поиска на каждую панель)
+  query: { A: '', B: '' },
   baseFontPx: 12,
 };
 
@@ -197,7 +199,11 @@ function renderSide(sideKey) {
     const sum = [...map.values()].reduce((a, b) => a + b, 0);
     maxSum = Math.max(maxSum, sum);
   }
-  side.autoScale = maxSum > avail ? Math.max(0.4, avail / maxSum) : 1;
+  // Авто-подгонка по ширине панели: ужимать таблицу больше чем на четверть
+  // НЕЛЬЗЯ — иначе «мелкий шрифт, ничего не видно» (проценты и текст
+  // невозможно прочитать). Лучше пусть таблица прокручивается вправо.
+  side.autoScale = maxSum > avail ? Math.max(0.75, avail / maxSum) : 1;
+  side.fitsWidth = !(maxSum * side.autoScale > avail + 1);
   if (window.__debugRender) {
     console.log('[cols] ' + sideKey + ' widest=' + maxSum + ' avail=' + avail + ' auto=' + side.autoScale.toFixed(3));
   }
@@ -316,6 +322,12 @@ function renderSide(sideKey) {
       tr.dataset.side = sideKey;
       tr.dataset.sheet = sheetIndex;
       tr.dataset.row = row.r;
+      // текст строки — для поиска-фильтра: ячейки через «│», чтобы цифры
+      // соседних колонок не склеивались в ложные совпадения (8,4 + 10,08 ≠ 8,410,08)
+      tr.dataset.text = row.cells
+        .map((c) => (c.v === null || c.v === undefined ? '' : String(c.v)))
+        .join(' │ ')
+        .toLowerCase();
       const gutter = document.createElement('td');
       gutter.className = 'gutter';
       gutter.textContent = String(row.r + 1);
@@ -451,6 +463,8 @@ function renderSide(sideKey) {
 
   // масштаб применяем ПОСЛЕ расчёта ширин: он компенсирует нехватку места
   applyScale(grid, sideKey);
+  updateScaleLabel();
+  applyFilter(sideKey);
   $('title' + sideKey).textContent = side.file ? side.file.name : 'Файл не выбран';
   const info = $('info' + sideKey);
   info.textContent = side.model
@@ -548,8 +562,25 @@ function applyScale(grid, sideKey) {
   grid.style.setProperty('--font-scale', String(base));
   const auto = (state[sideKey] && state[sideKey].autoScale) || 1;
   for (const box of grid.querySelectorAll('.sheet-zoom')) {
-    box.style.zoom = String(Number((base * auto).toFixed(3)));
+    const z = Number((base * auto).toFixed(3));
+    box.style.zoom = String(z);
+    // значок совпадения компенсирует этот zoom, чтобы процент не мельчал
+    box.style.setProperty('--sheet-zoom', String(z));
   }
+}
+
+/** Подпись масштаба: «100% (вписано)» или «91% (прокрутка вправо)». */
+function updateScaleLabel() {
+  const label = $('scaleLabel');
+  if (!label) return;
+  const base = Math.round(FONT_SCALES[state.scaleIndex] * 100);
+  const autos = ['A', 'B'].map((k) => (state[k] && state[k].autoScale) || 1);
+  const auto = autos.reduce((a, b) => Math.min(a, b), 1);
+  const total = Math.round(base * auto);
+  label.textContent = total !== base ? `${base}% → ${total}%` : `${base}%`;
+  label.title = auto < 0.999
+    ? `Таблица крупнее панели: показывается в ${Math.round(auto * 100)}% от выбранного масштаба и прокручивается вправо`
+    : 'Масштаб таблицы';
 }
 
 /** Уменьшить (−1) или увеличить (+1) шрифт таблиц и перерисовать обе панели. */
@@ -565,8 +596,7 @@ function changeScale(dir) {
     if (state[sideKey].model) renderSide(sideKey);
   }
   updateChips();
-  const label = $('scaleLabel');
-  if (label) label.textContent = Math.round(FONT_SCALES[state.scaleIndex] * 100) + '%';
+  updateScaleLabel();
 }
 /**
  * Какие колонки на каких листах не показывать.
@@ -1473,7 +1503,109 @@ function updateChips() {
   }
 }
 
+/**
+ * Поиск-фильтр в шапке таблицы: показываем только строки, где встречается
+ * запрос (наименование, цвет, артикул, цена — любой текст ячейки).
+ * Скрытие через CSS-класс: сетку не перестраиваем, rowSpan/colSpan остаются
+ * валидными, зато строки «прыгают» без перерисовки.
+ */
+function applyFilter(sideKey) {
+  const side = state[sideKey];
+  const grid = $('grid' + sideKey);
+  const counter = $('searchCount' + sideKey);
+  if (!grid) return;
+  // снимаем прошлую подсветку
+  for (const mark of grid.querySelectorAll('mark.search-hit')) {
+    const parent = mark.parentNode;
+    parent.replaceChild(document.createTextNode(mark.textContent), mark);
+    parent.normalize();
+  }
+  const q = (state.query[sideKey] || '').trim().toLowerCase();
+  const rows = grid.querySelectorAll('tr[data-row]');
+  if (!q) {
+    rows.forEach((tr) => tr.classList.remove('filtered-out'));
+    if (counter) { counter.textContent = ''; counter.classList.remove('has'); }
+    return;
+  }
+  // слова запроса должны найтись в строке все (AND) — так точнее
+  const words = q.split(/\s+/).filter(Boolean);
+  let shown = 0;
+  const matchedSheets = new Set();
+  rows.forEach((tr) => {
+    // текст кэширован при отрисовке; для строк без кэша берём DOM
+    const hay = tr.dataset.text !== undefined ? tr.dataset.text : tr.textContent.toLowerCase();
+    const ok = words.every((wd) => hay.includes(wd));
+    tr.classList.toggle('filtered-out', !ok);
+    if (ok) {
+      shown++;
+      matchedSheets.add(tr.dataset.sheet);
+      // подсвечиваем первое совпадение в строке — сразу видно, почему строка нашлась
+      highlightFirstHit(tr, words[0]);
+    }
+  });
+  if (counter) {
+    counter.textContent = shown ? `найдено: ${shown}` : 'не найдено';
+    counter.classList.toggle('has', shown > 0);
+    counter.title = shown
+      ? `Показано строк: ${shown}${matchedSheets.size > 1 ? ` на ${matchedSheets.size} листах` : ''}`
+      : 'Ни одна строка не содержит этот текст';
+  }
+}
+
+/**
+ * Подсветка найденного текста в строке: первая подходящая ячейка получает
+ * <mark>, чтобы было понятно, по какому слову строка попала в фильтр.
+ * Строка берётся ровно один раз и только если совпадение там реально есть.
+ */
+function highlightFirstHit(tr, word) {
+  if (!word) return;
+  const cells = tr.querySelectorAll('td');
+  for (const td of cells) {
+    if (td.classList.contains('gutter') || td.classList.contains('check-col')) continue;
+    const text = td.textContent;
+    if (!text) continue;
+    const idx = text.toLowerCase().indexOf(word);
+    if (idx < 0) continue;
+    // внутрь ячейки с фото/кнопками не лезем — только в простые текстовые
+    if (td.children.length) return;
+    const mark = document.createElement('mark');
+    mark.className = 'search-hit';
+    mark.textContent = text.slice(idx, idx + word.length);
+    td.textContent = '';
+    td.appendChild(document.createTextNode(text.slice(0, idx)));
+    td.appendChild(mark);
+    td.appendChild(document.createTextNode(text.slice(idx + word.length)));
+    return;
+  }
+}
+
+function bindSearch() {
+  for (const sideKey of ['A', 'B']) {
+    const input = $('search' + sideKey);
+    if (!input) continue;
+    let timer = null;
+    const run = () => {
+      state.query[sideKey] = input.value;
+      applyFilter(sideKey);
+    };
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(run, 120); // не дёргаем DOM на каждую букву
+    });
+    input.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        input.value = '';
+        state.query[sideKey] = '';
+        applyFilter(sideKey);
+      }
+      // Enter — сразу, без задержки
+      if (ev.key === 'Enter') { clearTimeout(timer); run(); }
+    });
+  }
+}
+
 function bindUi() {
+  bindSearch();
   $('btnOpenA').addEventListener('click', () => pickFile('A'));
   $('btnOpenB').addEventListener('click', () => pickFile('B'));
   $('btnRefresh').addEventListener('click', () => recalc());
@@ -1487,8 +1619,7 @@ function bindUi() {
       for (const sideKey of ['A', 'B']) if (state[sideKey].model) renderSide(sideKey);
     }, 200);
   });
-  const sl = $('scaleLabel');
-  if (sl) sl.textContent = Math.round(FONT_SCALES[state.scaleIndex] * 100) + '%';
+  updateScaleLabel();
   FONT_W = 5.4 * FONT_SCALES[state.scaleIndex] / FONT_SCALES[DEFAULT_SCALE_INDEX];
   $('btnFontMinus').addEventListener('click', () => changeScale(-1));
   $('btnFontPlus').addEventListener('click', () => changeScale(1));
