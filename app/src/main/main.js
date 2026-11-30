@@ -39,7 +39,11 @@ function createWindow() {
     },
   });
   ws.win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  ws.win.once('ready-to-show', () => ws.win.show());
+  // сравнение двух прайсов «в ширину»: по умолчанию — развёрнутое окно
+  ws.win.once('ready-to-show', () => {
+    ws.win.maximize();
+    ws.win.show();
+  });
   ws.win.on('closed', () => {
     ws.win = null;
   });
