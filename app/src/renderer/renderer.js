@@ -770,15 +770,21 @@ function imageSize(model, imgIndex) {
 }
 
 function rowHeightPx(model, sheet, row) {
-  // Высоты — строго как в Excel: pt → px (72 pt = 96 px при 100 %). Никаких
-  // «подсказок» по фото: в Excel фото плавает ПОВЕРХ строк и не растягивает
-  // их, иначе таблица перестаёт быть «фотографией» прайса.
-  if (row.height && row.height > 0) {
-    const px = Math.round((row.height * 96) / 72);
-    return Math.max(10, Math.min(px, 1400));
+  // Высоты — как в Excel: pt → px (72 pt = 96 px при 100 %). Это «фотография»
+  // прайса: фото плавает поверх строк и НЕ растягивает их.
+  let px = row.height && row.height > 0 ? Math.round((row.height * 96) / 72) : Math.round((15 * 96) / 72);
+  // но если текст в ячейке физически не влезает в высоту из файла (Excel
+  // показывает его шире строки), даём минимум под одну строку текста:
+  // иначе названия «срезаются» посередине.
+  let maxFont = 0;
+  for (const cell of row.cells) {
+    if (!cell.s || !model.styles) continue;
+    const xf = model.styles.xfs[cell.s];
+    const f = xf && model.styles.fonts[xf.fontId];
+    if (f && f.size) maxFont = Math.max(maxFont, f.size);
   }
-  // строка без явной высоты — стандартные 15 pt
-  return Math.round((15 * 96) / 72);
+  if (maxFont) px = Math.max(px, Math.round(maxFont * 1.35) + 4);
+  return Math.max(10, Math.min(px, 1400));
 }
 
 // кэш подсказок высоты по строкам (сбрасывается при смене масштаба)
