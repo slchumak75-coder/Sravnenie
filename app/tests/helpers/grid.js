@@ -97,8 +97,32 @@ async function renderAndCheck({ xlsPath, xlsxPath }) {
       for (let k = 0; k < rs && node; k++) { availH += parseFloat(node.style.height) || 18; node = node.nextElementSibling; }
       if (availH && bh > availH * 1.08) out.push(`${side}/${name} r${tr.dataset.row}: фото выше ячейки ${bh}>${availH}`);
     }
+    // Никаких «фиолетовых»/насыщенных заливок: разбор цветов .xls когда-то
+    // ошибался, и сплошная светлая заливка превращалась в лиловый блок.
+    for (const td of doc.querySelectorAll(`#grid${side} .grid-table td`)) {
+      const rgb = parseRgb(td.style.background);
+      if (!rgb) continue;
+      const [r, g, b] = rgb;
+      const L = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+      if (b > r + 25 && b > g + 25 && L < 0.8) {
+        const table = td.closest('table');
+        const tr = td.closest('tr');
+        const name = (side === 'A' ? A : B).model.sheets[Number(table.dataset.sheet)].name;
+        out.push(`${side}/${name} r${tr.dataset.row}: фиолетовая заливка ${td.style.background}`);
+      }
+    }
   }
   return out;
 }
 
-module.exports = { checkTableGrid, renderAndCheck };
+/** 'rgb(1, 2, 3)' | '#ABCDEF' -> [r, g, b] (или null). */
+function parseRgb(css) {
+  if (!css) return null;
+  const m = css.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/) || css.match(/#([0-9a-fA-F]{6})/);
+  if (!m) return null;
+  if (m.length === 4) return [+m[1], +m[2], +m[3]];
+  const t = m[1];
+  return [parseInt(t.slice(0, 2), 16), parseInt(t.slice(2, 4), 16), parseInt(t.slice(4, 6), 16)];
+}
+
+module.exports = { checkTableGrid, renderAndCheck, parseRgb };

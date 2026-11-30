@@ -1,7 +1,7 @@
 {
   "name": "sravnenie",
   "productName": "Sravnenie",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "Сравнение прайс-листов Excel по названиям",
   "repository": {
     "type": "git",
