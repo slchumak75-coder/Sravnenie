@@ -92,6 +92,18 @@ NSIS, x64, `oneClick: false`, выбор папки установки, ярлы
 Готовый установщик скачивается со страницы Actions → нужный run → раздел
 Artifacts (или из Releases, если пушнули тег `v0.1.0`).
 
+Проверено: запуск [46447900288] от 2026-11-30 зелёный, артефакт
+`Sravnenie-Setup` — 81.9 МБ (`Sravnenie-Setup-0.1.0.exe`,
+`Sravnenie-Setup-0.1.0.exe.blockmap`, `latest.yml`).
+
+Если сборка падает, workflow печатает последние 120 строк лога в аннотацию
+(`Show build log on failure`) — этого достаточно, чтобы увидеть причину.
+Уже поймано так:
+
+- `Cannot detect repository by .git/config` — electron-builder требует поле
+  `repository` в `app/package.json`, потому что `app/` не корень git.
+  Поле добавлено, удалять его нельзя.
+
 ## 5. Формат данных и ключевые решения
 
 ### 5.1 Почему собственные ридеры

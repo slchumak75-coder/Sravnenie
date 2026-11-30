@@ -2,6 +2,20 @@
 
 Журнал по шагам: что сделано и почему. Новые записи — сверху.
 
+## 2026-11-30 — установщик собран в CI
+
+- Workflow `Build Windows installer` зелёный: run 46447900288, артефакт
+  `Sravnenie-Setup` (81.9 МБ, `Sravnenie-Setup-0.1.0.exe`).
+- По пути исправлено:
+  - `npm test` → `node --test` (Node 22 не принимает каталог `tests/`);
+  - CI переведён на Node 22;
+  - добавлено поле `repository` в `app/package.json` — без него
+    electron-builder падает с «Cannot detect repository by .git/config»;
+  - добавлен шаг «Show build log on failure»: хвост лога попадает в
+    аннотацию, потому что логи Actions из песочницы недоступны;
+  - `xlsx` удалён из зависимостей (не использовался, тянет лишние пакеты);
+  - `files` в конфиге сборки сужен до `src/**/*` + `package.json`.
+
 ## 2026-11-30 — подготовка установщика и документации
 
 **Сборка**
