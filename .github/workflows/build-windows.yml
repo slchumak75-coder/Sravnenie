@@ -36,10 +36,23 @@ jobs:
         run: npm test
 
       - name: Build installer (NSIS)
-        run: npm run build:win
+        shell: bash
+        run: npm run build:win 2>&1 | tee build.log
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Show build log on failure
+        if: failure()
+        shell: bash
+        run: |
+          if [ -f build.log ]; then
+            echo "::group::electron-builder log (last 120 lines)"
+            tail -n 120 build.log
+            echo "::endgroup::"
+            MSG=$(tail -n 40 build.log | tr '\r' ' ' | tr '\n' '|')
+            echo "::error title=Build failed::${MSG:0:3800}"
+          fi
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
