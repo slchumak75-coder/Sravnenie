@@ -172,7 +172,7 @@ function renderSide(sideKey) {
     const cols = side.sheetCols[si];
     if (!cols.length) continue;
     const natural = cols.map((c) => {
-      let w = colWidthPx(model, c);
+      let w = colWidthPx(sh, c);
       if (hasPhoto(sideKey, sh, c)) w = Math.max(w, photoColWidth(sideKey, sh, c));
       return w;
     });
@@ -601,23 +601,25 @@ function panelWidth(sideKey) {
   return Math.max(240, w);
 }
 
-function colWidthPx(model, c) {
+function colWidthPx(modelOrSheet, c) {
+  // Ширину считаем по КОНКРЕТНОМУ листу: у «Цифр и прочего» и «Замков» одни и
+  // те же номера колонок означают разное, и общий максимум раздувал таблицу.
+  const sheets = modelOrSheet.sheets ? modelOrSheet.sheets : [modelOrSheet];
   let maxW = 0;
-  for (const sh of model.sheets) {
-    if (sh.colWidths[c] !== undefined && sh.colWidths[c] > maxW) maxW = sh.colWidths[c];
-  }
-  const fromFile = Math.round(maxW * CHAR_PX) + 6;
-  // Самое длинное СЛОВО в колонке: оно не должно переноситься по буквам.
-  // Числа («60,96») тоже считаем словами — иначе они ломаются на две строки.
   let longestWord = 0;
-  for (const sh of model.sheets) {
+  for (const sh of sheets) {
+    if (sh.colWidths[c] !== undefined && sh.colWidths[c] > maxW) maxW = sh.colWidths[c];
     for (const row of sh.rows) {
       const cell = row.cells.find((x) => x.c === c);
       if (!cell || cell.v === null || cell.v === undefined || cell.v === '') continue;
+      // Самое длинное СЛОВО не должно переноситься по буквам; числа
+      // («60,96») тоже считаем словами — иначе они ломаются на две строки.
       const txt = typeof cell.v === 'number' ? displayNumber(cell.v) : String(cell.v);
       for (const word of txt.split(/\s+/)) longestWord = Math.max(longestWord, word.length);
     }
   }
+  // ширина из файла: не больше 200 px (иначе колонка-фото раздувается)
+  const fromFile = Math.min(200, Math.round(maxW * CHAR_PX) + 6);
   const byContent = Math.round(longestWord * FONT_W) + 8;
   return Math.max(36, Math.min(320, Math.max(fromFile, byContent)));
 }
@@ -849,8 +851,21 @@ function anchorSizePx(sideKey, model, imgIndex) {
 function imgBoxPx(sideKey, model, imgIndex, rowPx, colPx) {
   const size = imageSize(model, imgIndex);
   // «как в прайсе»: реальный размер из анкора Excel
+  // «Как в прайсе» — это ПРОПОРЦИИ и масштаб фото из файла; абсолютный размер
+  // пересчитываем в размер экрана (Excel ≈ 100 px на дюйм, экран ≈ 96).
   const anchor = anchorSizePx(sideKey, model, imgIndex);
-  if (anchor) return { w: Math.max(16, anchor.w), h: Math.max(16, anchor.h) };
+  if (anchor) {
+    const k0 = 96 / 100;
+    let w = Math.max(16, Math.round(anchor.w * k0));
+    let h = Math.max(16, Math.round(anchor.h * k0));
+    const maxW = Math.max(24, (colPx || 60) - 3);
+    if (w > maxW) {
+      const k = maxW / w;
+      w = maxW;
+      h = Math.max(16, Math.round(h * k));
+    }
+    return { w, h };
+  }
   const maxH = Math.max(24, Math.round((rowPx || 60) - 2));
   const maxW = Math.max(24, Math.round((colPx || 60) - 3));
   if (!size || !size.w || !size.h) return { w: Math.min(maxH, maxW), h: maxH };
