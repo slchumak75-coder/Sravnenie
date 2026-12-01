@@ -17,7 +17,7 @@
 const api = window.sravnenie || null;
 
 const NEAR_ROWS = 5;
-const MATCH_COL_WIDTH = 140; // крупный значок процента (было 74)
+const MATCH_COL_WIDTH = 96; // значок процента: крупнее исходного, но не громоздкий
 const GUTTER_WIDTH = 38;
 // Шрифт таблицы можно уменьшить/увеличить кнопками A− / A+ (в 1.5 раза по умолчанию)
 const FONT_SCALES = [0.5, 0.6, 0.65, 0.75, 1, 1.25];
@@ -260,9 +260,9 @@ function renderSide(sideKey) {
     grid.appendChild(zoomBox);
     side.sheetShown = side.sheetShown || new Map();
     side.sheetShown.set(sheetIndex, shownCols);
-    if (sheetsWithRows.length > 1) {
-      tbody.appendChild(makeSheetTitleRow(sheet.name, 2 + shownCols.length));
-    }
+    // Шапка-«указатель»: файл/лист и подпись над КАЖДЫМ столбцом таблицы.
+    tbody.appendChild(makeColumnsHeadRow(sideKey, sheet, orderedCols));
+    tbody.appendChild(makeColumnLabelsRow(sheet, orderedCols));
     const mergeStart = new Map();
     for (const m of sheet.merges || []) mergeStart.set(m.r0 + ',' + m.c0, m);
     const rowMap = new Map();
@@ -465,21 +465,62 @@ function renderSide(sideKey) {
   applyScale(grid, sideKey);
   updateScaleLabel();
   applyFilter(sideKey);
-  $('title' + sideKey).textContent = side.file ? side.file.name : 'Файл не выбран';
+  setPaneHeader(sideKey);
   const info = $('info' + sideKey);
   info.textContent = side.model
     ? `${side.model.sheets.filter((s) => s.rows.length > 2).length} лист(ов) · ${side.products.length} позиций`
     : '';
 }
 
-function makeSheetTitleRow(name, colSpan) {
+/**
+ * Первая строка шапки: «Файл: … · Лист: …» на всю ширину таблицы.
+ */
+function makeColumnsHeadRow(sideKey, sheet, orderedCols) {
+  const side = state[sideKey];
   const tr = document.createElement('tr');
-  const td = document.createElement('td');
-  td.colSpan = colSpan;
-  td.className = 'section-row sheet-title';
-  td.textContent = 'Лист: ' + name;
-  tr.appendChild(td);
+  tr.className = 'cols-head';
+  const info = document.createElement('td');
+  info.colSpan = 2 + orderedCols.length;
+  info.className = 'cols-head-info';
+  const fileName = side && side.file ? side.file.name : '';
+  info.textContent = `Файл: ${fileName}   ·   Лист: ${sheet.name}`;
+  info.title = info.textContent;
+  tr.appendChild(info);
   return tr;
+}
+
+/**
+ * Вторая строка шапки: подпись над КАЖДЫМ столбцом — ширина подписи равна
+ * ширине столбца, поэтому она стоит ровно над ним. Текст берём из шапки
+ * прайса; где заголовка нет — «столбец N».
+ */
+function makeColumnLabelsRow(sheet, orderedCols) {
+  const tr = document.createElement('tr');
+  tr.className = 'cols-labels';
+  const labels = columnLabels(sheet);
+  for (const c of orderedCols) {
+    const td = document.createElement('td');
+    td.className = 'col-label';
+    td.dataset.c = String(c);
+    td.textContent = labels.get(c) || `столбец ${c + 1}`;
+    td.title = td.textContent;
+    tr.appendChild(td);
+  }
+  return tr;
+}
+
+/** Заголовки столбцов листа: номер столбца → текст из строки шапки прайса. */
+function columnLabels(sheet) {
+  const L = sheet.layout || {};
+  const map = new Map();
+  if (L.headerRow === undefined || L.headerRow === null) return map;
+  const row = (sheet.rows || []).find((r) => r.r === L.headerRow);
+  if (!row) return map;
+  for (const cell of row.cells) {
+    const v = cell.v === null || cell.v === undefined ? '' : String(cell.v).trim();
+    if (v) map.set(cell.c, v);
+  }
+  return map;
 }
 
 function computeVisibleCols(modelOrSheet) {
@@ -569,18 +610,15 @@ function applyScale(grid, sideKey) {
   }
 }
 
-/** Подпись масштаба: «100% (вписано)» или «91% (прокрутка вправо)». */
+/**
+ * Подпись масштаба — ТОЛЬКО выбранный пользователем масштаб (кнопки A−/A+).
+ * Авто-подгонку в подписи не показываем: «100% → 75%» только путало.
+ */
 function updateScaleLabel() {
   const label = $('scaleLabel');
   if (!label) return;
-  const base = Math.round(FONT_SCALES[state.scaleIndex] * 100);
-  const autos = ['A', 'B'].map((k) => (state[k] && state[k].autoScale) || 1);
-  const auto = autos.reduce((a, b) => Math.min(a, b), 1);
-  const total = Math.round(base * auto);
-  label.textContent = total !== base ? `${base}% → ${total}%` : `${base}%`;
-  label.title = auto < 0.999
-    ? `Таблица крупнее панели: показывается в ${Math.round(auto * 100)}% от выбранного масштаба и прокручивается вправо`
-    : 'Масштаб таблицы';
+  label.textContent = Math.round(FONT_SCALES[state.scaleIndex] * 100) + '%';
+  label.title = 'Масштаб таблицы (A− / A+)';
 }
 
 /** Уменьшить (−1) или увеличить (+1) шрифт таблиц и перерисовать обе панели. */
@@ -1200,6 +1238,8 @@ function updateAllChips() {
       btn.addEventListener('click', (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
+        // выбранная строка подсвечивается цветом
+        markSelected(sideKey, btn.closest('tr'));
         if (count === 1) applyPair(sideKey, best, btn);
         else showPopover(btn, sideKey, matches);
       });
@@ -1248,6 +1288,7 @@ function applyPair(fromSideKey, match, btnEl) {
   if (btnEl) {
     const srcTr = btnEl.closest('tr');
     if (srcTr) srcTr.classList.add('hl-self');
+    markSelected(fromSideKey, srcTr);
   }
   highlightAndScroll(otherKey, product);
   showHud(otherKey, product);
@@ -1430,11 +1471,13 @@ function showPopover(anchor, fromSideKey, matches) {
     if (!p) continue;
     const item = document.createElement('div');
     item.className = 'popover-item';
+    item.title = p.name + (p.color ? ` · ${p.color}` : '');
     const sc = document.createElement('div');
     sc.className = 'score';
     sc.textContent = Math.round(m.score * 100) + '%';
     const nm = document.createElement('div');
     nm.className = 'nm';
+    // наименование ЦЕЛИКОМ — переносится по словам, без обрезки
     nm.textContent = p.name + (p.color ? ` · ${p.color}` : '');
     const sh = document.createElement('div');
     sh.className = 'sheet';
@@ -1470,16 +1513,20 @@ function showPopover(anchor, fromSideKey, matches) {
     list.appendChild(item);
   }
   pop.appendChild(list);
-  const rect = anchor.getBoundingClientRect();
   pop.classList.remove('hidden');
+  const rect = anchor.getBoundingClientRect();
   const pw = pop.offsetWidth;
   const ph = pop.offsetHeight;
-  let left = fromSideKey === 'A' ? rect.right + 10 : rect.left - pw - 10;
-  if (left < 8) left = 8;
-  if (left + pw > window.innerWidth - 8) left = window.innerWidth - pw - 8;
-  let top = rect.top - 10;
-  if (top + ph > window.innerHeight - 44) top = window.innerHeight - ph - 44;
+  // Окно — ПОД выбранной строкой (если снизу не влезает, то НАД ней),
+  // по левому краю своей панели: сравниваемая строка остаётся видимой.
+  const paneEl = document.getElementById(fromSideKey === 'A' ? 'paneA' : 'paneB');
+  const paneRect = paneEl ? paneEl.getBoundingClientRect() : rect;
+  let left = Math.max(8, Math.min(paneRect.left, window.innerWidth - pw - 8));
+  const spaceBelow = window.innerHeight - 40 - rect.bottom;
+  const spaceAbove = rect.top - 8;
+  let top = (spaceBelow >= ph + 12 || spaceBelow >= spaceAbove) ? rect.bottom + 8 : rect.top - ph - 8;
   if (top < 8) top = 8;
+  if (top + ph > window.innerHeight - 40) top = Math.max(8, window.innerHeight - ph - 40);
   pop.style.left = left + 'px';
   pop.style.top = top + 'px';
 }
@@ -1504,11 +1551,57 @@ function updateChips() {
 }
 
 /**
+ * Шапка панели: «Файл: …» и «Лист: …» — двумя подписанными строками.
+ */
+function setPaneHeader(sideKey) {
+  const side = state[sideKey];
+  const box = $('title' + sideKey);
+  if (!box) return;
+  box.innerHTML = '';
+  if (!side.file) {
+    box.textContent = sideKey === 'A' ? 'Файл 1 не выбран' : 'Файл 2 не выбран';
+    return;
+  }
+  const mk = (label, value, cls) => {
+    const line = document.createElement('span');
+    line.className = 'pane-line ' + (cls || '');
+    const lb = document.createElement('span');
+    lb.className = 'pane-lb';
+    lb.textContent = label + ': ';
+    const vl = document.createElement('span');
+    vl.className = 'pane-vl';
+    vl.textContent = value;
+    vl.title = value;
+    line.appendChild(lb);
+    line.appendChild(vl);
+    return line;
+  };
+  const sheets = (side.model && side.model.sheets) || [];
+  let sheetName = side.activeSheetName || '';
+  if (!sheetName && sheets.length) {
+    const first = sheets.find((sh) => sh.rows && sh.rows.length > 2) || sheets[0];
+    sheetName = first ? first.name : '';
+  }
+  box.appendChild(mk('Файл', side.file.name, 'file'));
+  box.appendChild(mk('Лист', sheetName || '—', 'sheet'));
+}
+
+/**
  * Поиск-фильтр в шапке таблицы: показываем только строки, где встречается
  * запрос (наименование, цвет, артикул, цена — любой текст ячейки).
  * Скрытие через CSS-класс: сетку не перестраиваем, rowSpan/colSpan остаются
  * валидными, зато строки «прыгают» без перерисовки.
  */
+/**
+ * Подсветка строки, которую пользователь выбрал для сравнения.
+ */
+function markSelected(sideKey, tr) {
+  const grid = $('grid' + sideKey);
+  if (!grid) return;
+  for (const el of grid.querySelectorAll('tr.selected-row')) el.classList.remove('selected-row');
+  if (tr) tr.classList.add('selected-row');
+}
+
 function applyFilter(sideKey) {
   const side = state[sideKey];
   const grid = $('grid' + sideKey);

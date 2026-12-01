@@ -10,8 +10,8 @@
 
 ## Скачать установщик
 
-**Последний релиз: [v0.2.5](https://github.com/slchumak75-sketch/Sravnenie/releases/latest)**
-— на странице релиза в разделе **Assets** лежит `Sravnenie-Setup-0.2.5.exe`.
+**Последний релиз: [v0.2.6](https://github.com/slchumak75-sketch/Sravnenie/releases/latest)**
+— на странице релиза в разделе **Assets** лежит `Sravnenie-Setup-0.2.6.exe`.
 Скачайте и запустите — установщик по-русски, ярлык «Сравнение прайсов».
 
 Установщик можно взять и из сборки: вкладка **Actions** → workflow

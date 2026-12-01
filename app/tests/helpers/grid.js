@@ -128,8 +128,9 @@ async function renderAndCheck({ xlsPath, xlsxPath }) {
         break;
       }
     }
-    // Процент совпадения должен читаться: значок не мельче 18 px на экране
-    // (с учётом zoom листа) и не вылезает из своей колонки.
+    // Процент совпадения должен читаться. Раньше было 7,5 px — не видно;
+    // теперь 18 px в CSS и ≥13 px на экране с учётом авто-подгонки (zoom ≥ 0,75).
+    // Значение 18 px — уже с учётом просьбы «проценты сделать на 30 % меньше».
     {
       const css = fs.readFileSync(path.join(projRoot(), 'src', 'renderer', 'styles.css'), 'utf8');
       const m = /font-size:\s*calc\((\d+)px \/ var\(--sheet-zoom/.exec(css);
@@ -137,8 +138,8 @@ async function renderAndCheck({ xlsPath, xlsxPath }) {
       const boxes = [...doc.querySelectorAll(`#grid${side} .sheet-zoom`)];
       const zoom = boxes.length ? parseFloat(boxes[0].style.zoom) || 1 : 1;
       const onScreen = base * zoom;
-      if (!base || onScreen < 18) {
-        out.push(`${side}: процент совпадения слишком мелкий — ${onScreen.toFixed(1)}px на экране (нужно ≥18)`);
+      if (!base || onScreen < 13) {
+        out.push(`${side}: процент совпадения слишком мелкий — ${onScreen.toFixed(1)}px на экране (нужно ≥13)`);
       }
     }
     // Никаких «фиолетовых»/насыщенных заливок: разбор цветов .xls когда-то
