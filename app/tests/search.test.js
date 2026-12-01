@@ -33,7 +33,12 @@ test('search: фильтр в шапке отбирает строки и очи
         return { ok: true, file: { name: a.side }, model: d.model, products: d.products, imageSizes: d.images.map((i) => [i.w, i.h]) };
       }
       if (ch === 'getImage') return { dataUrl: 'data:image/png;base64,iVBORw0KGgo=' };
-      if (ch === 'match') return { ok: true, forward: [], backward: [], pairs: 0 };
+      if (ch === 'match') return {
+        ok: true,
+        forward: [{ index: 0, matches: [{ index: 0, score: 0.91 }] }],
+        backward: [{ index: 0, matches: [{ index: 0, score: 0.91 }] }],
+        pairs: 1,
+      };
       return { ok: true };
     },
     getPathForFile: (f) => f.path,
@@ -49,6 +54,8 @@ test('search: фильтр в шапке отбирает строки и очи
   assert.ok(input, 'нет строки поиска в шапке таблицы A');
   const total = d.querySelectorAll('#gridA tr[data-row]').length;
   assert.ok(total > 100, `строк в таблице мало: ${total}`);
+  const matchButtonsBeforeSearch = d.querySelectorAll('#gridA .match-btn').length;
+  assert.ok(matchButtonsBeforeSearch > 0, 'в тестовой таблице не появились значки сопоставления');
 
   input.value = 'аллюр';
   input.dispatchEvent(new w.Event('input', { bubbles: true }));
@@ -67,4 +74,14 @@ test('search: фильтр в шапке отбирает строки и очи
   await new Promise((r) => setTimeout(r, 400));
   assert.strictEqual(d.querySelectorAll('#gridA tr[data-row]:not(.filtered-out)').length, total, 'фильтр не снялся');
   assert.strictEqual(d.querySelectorAll('#gridA mark.search-hit').length, 0, 'подсветка осталась после снятия фильтра');
+
+  // При обычном выходе из поля (например, клике по таблице) поиск также
+  // сбрасывается, а рассчитанные ранее значки совпадений остаются на месте.
+  input.value = 'аллюр';
+  input.dispatchEvent(new w.Event('input', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 400));
+  input.dispatchEvent(new w.Event('blur'));
+  assert.strictEqual(input.value, '', 'при выходе из поиска поле не очистилось');
+  assert.strictEqual(d.querySelectorAll('#gridA tr[data-row]:not(.filtered-out)').length, total, 'при выходе из поиска таблица не восстановилась');
+  assert.strictEqual(d.querySelectorAll('#gridA .match-btn').length, matchButtonsBeforeSearch, 'при снятии фильтра пропали значки сопоставления');
 });

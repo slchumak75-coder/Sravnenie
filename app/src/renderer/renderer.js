@@ -1696,16 +1696,22 @@ function bindSearch() {
       state.query[sideKey] = input.value;
       applyFilter(sideKey);
     };
+    // Поиск — только временный фильтр отображения, он не запускает и не
+    // меняет алгоритм сопоставления. При выходе из поля снимаем фильтр,
+    // чтобы снова были видны все строки и сохранённые значки совпадений.
+    const clear = () => {
+      clearTimeout(timer);
+      input.value = '';
+      state.query[sideKey] = '';
+      applyFilter(sideKey);
+    };
     input.addEventListener('input', () => {
       clearTimeout(timer);
       timer = setTimeout(run, 120); // не дёргаем DOM на каждую букву
     });
+    input.addEventListener('blur', clear);
     input.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape') {
-        input.value = '';
-        state.query[sideKey] = '';
-        applyFilter(sideKey);
-      }
+      if (ev.key === 'Escape') clear();
       // Enter — сразу, без задержки
       if (ev.key === 'Enter') { clearTimeout(timer); run(); }
     });
