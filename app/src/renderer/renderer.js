@@ -180,8 +180,18 @@ function renderSide(sideKey) {
     if (!sh.rows.length) continue;
     const cols = side.sheetCols[si];
     if (!cols.length) continue;
+    // Есть ли в столбце реальные данные (нужно для «нулевых» ширин)
+    const dataCols = new Set();
+    for (const row of sh.rows) {
+      for (const cell of row.cells) {
+        if ((cell.v !== null && cell.v !== undefined && cell.v !== '') || (cell.img && cell.img.length)) dataCols.add(cell.c);
+      }
+    }
     const exact = cols.map((c) => {
-      const wChars = sh.colWidths[c] !== undefined ? sh.colWidths[c] : (sh.defaultColWidth || 8.43);
+      let wChars = sh.colWidths[c] !== undefined ? sh.colWidths[c] : (sh.defaultColWidth || 8.43);
+      // в файле ширина может быть «нулевой» (0.03 символа), а данные в столбце
+      // есть — тогда берём нормальную ширину, иначе столбец нечитаем
+      if (wChars <= 0.6 && dataCols.has(c)) wChars = sh.defaultColWidth || 8.43;
       let w = Math.round(wChars * CHAR_W) + 4;
       const isPhotoCol = (sh.layout && sh.layout.photoCol === c) || hasPhoto(sideKey, sh, c);
       if (isPhotoCol) w = Math.max(w, PHOTO_MIN);
@@ -406,7 +416,9 @@ function renderSide(sideKey) {
           img.draggable = false;
           img.loading = 'eager';
           img.decoding = 'sync';
-          const anchorH = anchorRowSpanPx(sideKey, model, rowImgs[0], (rr) => rowHeightPx(model, sheet, rowMap.get(rr) || { height: 0 }));
+          // Строки, накрытые фото, могут быть скрыты/отсутствовать в модели —
+      // подставляем пустую строку, иначе rowHeightPx падает на row.cells.
+      const anchorH = anchorRowSpanPx(sideKey, model, rowImgs[0], (rr) => rowHeightPx(model, sheet, rowMap.get(rr) || { height: 0, cells: [], r: rr }));
           const boxH = anchorH || rowPx;
           const colWidthPx = sheetPxMap.get(col) || 60;
           const boxSize = imgBoxPx(sideKey, model, rowImgs[0], boxH, colWidthPx);
@@ -541,8 +553,11 @@ function computeVisibleCols(modelOrSheet) {
   model.sheets.forEach((sh, si) => {
     if (!sh.rows.length) return;
     const hidden = new Set(sh.hiddenCols || []);
-    // столбцы, помеченные в модели как «нулевой ширины» — тоже скрытые
-    sh.colWidths.forEach((w, i) => { if (w <= 0.6) hidden.add(i); });
+    // ВАЖНО: сами по себе «нулевые» ширины НЕ означают скрытый столбец.
+    // В новых вкладках (Лист1…Лист4) Excel пишет всем колонкам ширину
+    // 0.03 символа, а данные в них есть — раньше из-за этого лист рисовался
+    // без колонок вообще (2 вместо 10). Скрытым считаем только то, что
+    // помечено в файле как скрытое (hiddenCols).
     for (const row of sh.rows) {
       for (const cell of row.cells) {
         // колонка только с фотографиями (в ДДФ это колонка A) — тоже контент
